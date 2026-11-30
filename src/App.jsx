@@ -80,9 +80,19 @@ export default function App() {
   const [provinceFilter, setProvinceFilter] = useState("All");
   const [minSlotsRequired, setMinSlotsRequired] = useState(2);
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState("");
 
   const html5QrCodeRef = useRef(null);
-  const scanHandlerRef = useRef(null);
+  const rosterRef = useRef(roster);
+  const activeSlotRef = useRef(activeSlot);
+
+  useEffect(() => {
+    rosterRef.current = roster;
+  }, [roster]);
+
+  useEffect(() => {
+    activeSlotRef.current = activeSlot;
+  }, [activeSlot]);
 
   // Time Slots State
   const [slotSchedules, setSlotSchedules] = useState({
@@ -129,8 +139,8 @@ export default function App() {
     TIME_SLOTS.find((s) => s.id === activeSlot) || TIME_SLOTS[0];
 
   const handleOrganizerScan = (rawValue) => {
-    const query = (rawValue ?? scanInput).trim().toLowerCase();
-    if (!query) {
+    const raw = (rawValue ?? scanInput).trim();
+    if (!raw) {
       setScanFeedback({
         type: "error",
         message: "Walay Participant ID o QR code nga nabasa.",
@@ -138,31 +148,40 @@ export default function App() {
       return;
     }
 
-    const found = roster.find(
+    const query = raw.toLowerCase();
+    const currentRoster = rosterRef.current;
+    const slotId = activeSlotRef.current;
+    const slotInfo = TIME_SLOTS.find((s) => s.id === slotId) || TIME_SLOTS[0];
+
+    const found = currentRoster.find(
       (p) =>
-        p.id.toLowerCase() === query || p.name.toLowerCase().includes(query)
+        p.id.toLowerCase() === query ||
+        p.name.toLowerCase() === query ||
+        p.id.toLowerCase().includes(query) ||
+        p.name.toLowerCase().includes(query)
     );
 
     if (!found) {
       setScanFeedback({
         type: "error",
-        message: `Walay nakita nga participant para sa "${rawValue ?? scanInput}".`,
+        message: `Walay nakita nga participant para sa QR "${raw}".`,
       });
       return;
     }
 
+    const updatedPerson = {
+      ...found,
+      logs: { ...found.logs, [slotId]: true },
+    };
+
     setRoster((prev) =>
-      prev.map((p) =>
-        p.id === found.id
-          ? { ...p, logs: { ...p.logs, [activeSlot]: true } }
-          : p
-      )
+      prev.map((p) => (p.id === found.id ? updatedPerson : p))
     );
     setSelectedCertParticipantId(found.id);
     setScanFeedback({
       type: "success",
-      participant: found,
-      slotLabel: `${currentSlotObj.code} — ${currentSlotObj.label}`,
+      participant: updatedPerson,
+      slotLabel: `${slotInfo.code} — ${slotInfo.label}`,
       timeRecorded: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -171,69 +190,90 @@ export default function App() {
     setScanInput("");
   };
 
-  // Keep latest scan handler available without restarting camera stream
-  useEffect(() => {
-    scanHandlerRef.current = handleOrganizerScan;
-  });
-
-  // Direct Live Camera Scanner Controller
+  // Live Camera QR Scanner (reads fresh roster & activeSlot via refs)
   useEffect(() => {
     if (viewMode !== "organizer" || orgTab !== "scanner") {
-      if (html5QrCodeRef.current && html5QrCodeRef.current.isScanning) {
-        html5QrCodeRef.current
-          .stop()
-          .then(() => setIsCameraActive(false))
-          .catch(() => setIsCameraActive(false));
-      } else {
-        setIsCameraActive(false);
+      const existing = html5QrCodeRef.current;
+      if (existing) {
+        Promise.resolve()
+          .then(() => existing.stop())
+          .catch(() => {})
+          .finally(() => {
+            existing.clear().catch(() => {});
+            setIsCameraActive(false);
+          });
       }
       return;
     }
 
-    let lastScanned = "";
-    let lastScanAt = 0;
-    let isMounted = true;
+    let isCancelled = false;
+    let lastCode = "";
+    let lastTime = 0;
 
-    const html5QrCode = new Html5Qrcode("pdmu-qr-reader-live");
+    setCameraError("");
+    setIsCameraActive(false);
+
+    const html5QrCode = new Html5Qrcode("pdmu-qr-reader-live", {
+      verbose: false,
+    });
     html5QrCodeRef.current = html5QrCode;
 
-    const config = { fps: 10, qrbox: { width: 240, height: 240 } };
+    const config = {
+      fps: 12,
+      qrbox: { width: 220, height: 220 },
+      disableFlip: false,
+    };
+
+    const onDecode = (decodedText) => {
+      if (isCancelled) return;
+      const clean = String(decodedText || "").trim();
+      if (!clean) return;
+      const now = Date.now();
+      if (clean === lastCode && now - lastTime < 1800) {
+        return;
+      }
+      lastCode = clean;
+      lastTime = now;
+      handleOrganizerScan(clean);
+    };
 
     html5QrCode
-      .start(
-        { facingMode: "environment" },
-        config,
-        (decodedText) => {
-          const cleanText = decodedText.trim();
-          const now = Date.now();
-          if (cleanText === lastScanned && now - lastScanAt < 2500) {
-            return;
-          }
-          lastScanned = cleanText;
-          lastScanAt = now;
-          if (scanHandlerRef.current) {
-            scanHandlerRef.current(cleanText);
-          }
-        },
-        () => {}
-      )
+      .start({ facingMode: "environment" }, config, onDecode, () => {})
       .then(() => {
-        if (isMounted) {
+        if (!isCancelled) {
           setIsCameraActive(true);
+          setCameraError("");
         }
       })
-      .catch((err) => {
-        console.error("Camera start error:", err);
-        if (isMounted) {
-          setIsCameraActive(false);
-        }
+      .catch(() => {
+        if (isCancelled) return;
+        html5QrCode
+          .start({ facingMode: "user" }, config, onDecode, () => {})
+          .then(() => {
+            if (!isCancelled) {
+              setIsCameraActive(true);
+              setCameraError("");
+            }
+          })
+          .catch((err) => {
+            if (!isCancelled) {
+              setIsCameraActive(false);
+              setCameraError(
+                err?.message ||
+                  "Dili ma-start ang camera. I-check ang browser camera permission."
+              );
+            }
+          });
       });
 
     return () => {
-      isMounted = false;
-      if (html5QrCode.isScanning) {
-        html5QrCode.stop().catch(() => {});
-      }
+      isCancelled = true;
+      Promise.resolve()
+        .then(() => html5QrCode.stop())
+        .catch(() => {})
+        .finally(() => {
+          html5QrCode.clear().catch(() => {});
+        });
     };
   }, [viewMode, orgTab]);
 
@@ -835,8 +875,8 @@ export default function App() {
                   Organizer Control Desk
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Direct Live Scan Mode: Itapat lang ang QR code sa camera para
-                  awtomatikong ma-log.
+                  Direct Live Scan Mode: Itutok lang ang camera sa QR code—ma-detect
+                  dayon, mailhan kung kang kinsa, ug mo-log matik.
                 </p>
               </div>
 
@@ -932,25 +972,28 @@ export default function App() {
             {orgTab === "scanner" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center">
-                  <div className="w-full max-w-md mb-4 overflow-hidden rounded-2xl border-4 border-[#071B3A] bg-black shadow-lg relative min-h-[260px] flex items-center justify-center">
+                  <div className="w-full max-w-md mb-4 overflow-hidden rounded-2xl border-4 border-[#071B3A] bg-black shadow-lg relative min-h-[280px] flex items-center justify-center">
                     <div id="pdmu-qr-reader-live" className="w-full h-full" />
                     {!isCameraActive && (
-                      <div className="absolute inset-0 bg-[#071B3A]/90 text-white flex flex-col items-center justify-center p-4 text-center">
+                      <div className="absolute inset-0 bg-[#071B3A]/95 text-white flex flex-col items-center justify-center p-4 text-center">
                         <Camera className="w-12 h-12 text-[#FACC15] mb-2 animate-bounce" />
                         <p className="text-sm font-bold">
                           Gi-andam ang Camera Scanner...
                         </p>
                         <p className="text-xs text-slate-300 mt-1">
-                          Siguroa nga naka-Allow ang Camera Permissions sa
-                          imong browser.
+                          {cameraError ||
+                            "Siguroa nga naka-Allow ang Camera Permissions sa imong browser."}
                         </p>
                       </div>
                     )}
                   </div>
 
-                  <div className="w-full max-w-xl text-center text-xs text-slate-500 mb-3">
-                    Awtomatikong mo-record ang attendance pagkatapat sa QR code.
-                    Dili na kinahanglan i-type ang pangalan.
+                  <div className="w-full max-w-xl text-center text-xs text-slate-600 font-medium mb-3">
+                    Active Window:{" "}
+                    <span className="font-extrabold text-[#071B3A]">
+                      {currentSlotObj.code} — {currentSlotObj.label}
+                    </span>
+                    . Itutok lang ang QR code—mo-log dayon matik.
                   </div>
 
                   <div className="w-full max-w-xl pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2">
@@ -974,7 +1017,7 @@ export default function App() {
 
                   {!scanFeedback ? (
                     <div className="flex-1 flex items-center justify-center text-center text-sm text-slate-400 py-10">
-                      Nakahanda na mag-scan gikan sa camera.
+                      Nakahanda na mo-scan gikan sa camera.
                     </div>
                   ) : scanFeedback.type === "error" ? (
                     <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700 font-medium">
@@ -984,21 +1027,25 @@ export default function App() {
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-2">
                       <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
                         <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                        Attendance Recorded!
+                        Na-detect &amp; Na-log Matik!
                       </div>
                       <p className="text-base font-extrabold text-slate-900">
                         {scanFeedback.participant.name}
                       </p>
-                      <p className="text-xs text-slate-600">
+                      <p className="text-xs text-slate-700">
                         ID:{" "}
-                        <span className="font-semibold">
+                        <span className="font-bold">
                           {scanFeedback.participant.id}
                         </span>{" "}
                         • {scanFeedback.participant.province}
                       </p>
-                      <div className="pt-2 border-t border-emerald-200/80 text-xs font-semibold text-emerald-900">
+                      <p className="text-xs text-slate-600">
+                        {scanFeedback.participant.office}
+                      </p>
+                      <div className="pt-2 border-t border-emerald-200/80 text-xs font-bold text-emerald-900">
                         Window: {scanFeedback.slotLabel} (
-                        {scanFeedback.timeRecorded})
+                        {scanFeedback.timeRecorded}) • Total Logs:{" "}
+                        {getLoggedCount(scanFeedback.participant.logs)}/4
                       </div>
                     </div>
                   )}
