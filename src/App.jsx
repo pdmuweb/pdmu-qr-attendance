@@ -20,27 +20,46 @@ import {
   Camera,
   RotateCcw,
   RefreshCw,
+  Lock,
+  LogOut,
+  FileText,
+  Send,
+  MessageSquare,
+  ClipboardList,
+  Plus,
+  ExternalLink,
 } from "lucide-react";
 
 const SHEET_API_URL =
   "https://script.google.com/macros/s/AKfycbyNLaONTXoXjvSJdT0pOpR9p2XPuu72sjujxDS4xadyLhv4txSmDyPmF74RjlL0lOIU/exec";
 
+// Optional SMS Webhook URL (kung may naka-set nga SMS gateway endpoint; kung blangko, mo-record sa SMS log & sms: quick link)
+const SMS_WEBHOOK_URL = "";
+
 const STORAGE_KEYS = {
   ROSTER: "pdmu_caraga_roster_v1",
   SLOTS: "pdmu_caraga_slot_schedules_v1",
   MIN_SLOTS: "pdmu_caraga_min_slots_v1",
+  RESOURCES: "pdmu_caraga_resources_v1",
+  PRE_TEST: "pdmu_caraga_pre_test_v1",
+  POST_EVAL: "pdmu_caraga_post_eval_v1",
+  SMS_LOGS: "pdmu_caraga_sms_logs_v1",
+  SESSION_USER_ID: "pdmu_caraga_session_user_id_v1",
 };
 
 const TIME_SLOTS = [
-  { id: "08:00", code: "08:00", label: "Morning In (AM Arrival)" },
-  { id: "12:00", code: "12:00", label: "Morning Out (Lunch Break)" },
-  { id: "13:00", code: "13:00", label: "Afternoon In (PM Session)" },
-  { id: "17:00", code: "17:00", label: "Afternoon Out (Departure)" },
+  { id: "08:00", code: "08:00", label: "Morning In (Morning Session)" },
+  { id: "12:00", code: "12:00", label: "Morning Break-out (Lunch)" },
+  { id: "13:00", code: "13:00", label: "Afternoon Break-in (PM Session)" },
+  { id: "17:00", code: "17:00", label: "Check-out (Session Dismissal)" },
 ];
 
 const INITIAL_ROSTER = [
   {
     id: "DILG-PAR-1001",
+    password: "PDMU-1001",
+    phone: "09171234567",
+    email: "ian.responte@caraga.dilg.gov.ph",
     name: "Ian Ray R. Responte",
     province: "Agusan del Norte",
     office: "DILG Caraga Regional Office — PDMU",
@@ -49,6 +68,9 @@ const INITIAL_ROSTER = [
   },
   {
     id: "DILG-PAR-1002",
+    password: "PDMU-1002",
+    phone: "09182345678",
+    email: "juanito.reyes@lgu.gov.ph",
     name: "Juanito B. Reyes",
     province: "Agusan del Sur",
     office: "Municipal Engineering Office — Prosperidad",
@@ -57,6 +79,9 @@ const INITIAL_ROSTER = [
   },
   {
     id: "DILG-PAR-1003",
+    password: "PDMU-1003",
+    phone: "09193456789",
+    email: "mariaclara.santos@lgu.gov.ph",
     name: "Maria Clara S. Santos",
     province: "Surigao del Norte",
     office: "City Planning & Development Office — Surigao City",
@@ -72,6 +97,63 @@ const INITIAL_SLOT_SCHEDULES = {
   "17:00": "04:30 PM – 06:00 PM",
 };
 
+const INITIAL_RESOURCES = [
+  {
+    id: "RES-1",
+    title: "PDMU Monitoring & Evaluation Guidelines (Overview)",
+    category: "Organizer Material",
+    uploadedBy: "Organizer (PDMU Caraga)",
+    url: "https://dilg.gov.ph",
+    fileName: "PDMU-ME-Guidelines.pdf",
+    createdAt: "2026-11-30 08:00 AM",
+  },
+  {
+    id: "RES-2",
+    title: "LGU Project Validation & MOV Checklist",
+    category: "Organizer Material",
+    uploadedBy: "Organizer (PDMU Caraga)",
+    url: "https://subaybayan.dilg.gov.ph",
+    fileName: "LGU-MOV-Checklist.xlsx",
+    createdAt: "2026-11-30 08:15 AM",
+  },
+];
+
+const PRE_TEST_QUESTIONS = [
+  {
+    id: "q1",
+    question:
+      "1. Unsa ang pangunahing katuyuan sa project monitoring sa PDMU?",
+    options: [
+      "A. Masiguro ang timely ug compliant nga implementasyon sa proyekto",
+      "B. Ilisan ang procurement rules sa LGU",
+      "C. I-delay ang liquidation sa pondo",
+    ],
+    correct: "A",
+  },
+  {
+    id: "q2",
+    question:
+      "2. Unsa ang gikinahanglan aron ma-verify ang physical progress sa site?",
+    options: [
+      "A. Verbal update lamang sa telepono",
+      "B. Means of Verification (MOVs), geotagged photos, ug actual validation",
+      "C. Paghulat sa sunod tuig nga report",
+    ],
+    correct: "B",
+  },
+  {
+    id: "q3",
+    question:
+      "3. Nganong importante ang tukmang attendance logs sa matag session?",
+    options: [
+      "A. Para sa documentation ug certificate eligibility tracking",
+      "B. Wala kini kalabotan sa kalihokan",
+      "C. Para lang sa snacks",
+    ],
+    correct: "A",
+  },
+];
+
 const PROVINCES = [
   "Agusan del Norte",
   "Agusan del Sur",
@@ -85,12 +167,21 @@ function getLoggedCount(logs) {
   return TIME_SLOTS.filter((s) => !!logs?.[s.id]).length;
 }
 
+function generatePasswordForId(idStr) {
+  const match = String(idStr || "").match(/(\d+)$/);
+  const num = match ? match[1] : String(Math.floor(1000 + Math.random() * 9000));
+  return `PDMU-${num}`;
+}
+
 function normalizeRosterList(list) {
   if (!Array.isArray(list)) return [];
   return list
     .filter((p) => p && p.id && p.name)
     .map((p) => ({
       id: String(p.id),
+      password: String(p.password || generatePasswordForId(p.id)),
+      phone: String(p.phone || ""),
+      email: String(p.email || ""),
       name: String(p.name),
       province: String(p.province || "Agusan del Norte"),
       office: String(p.office || ""),
@@ -139,6 +230,17 @@ function loadSavedMinSlots() {
   }
 }
 
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function playScanBeep() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -177,6 +279,75 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState("");
 
+  // Additional Features State (Resources, Pre-Test, Post-Evaluation, SMS Reminders, Participant Account)
+  const [resources, setResources] = useState(() =>
+    loadJsonStorage(STORAGE_KEYS.RESOURCES, INITIAL_RESOURCES)
+  );
+  const [preTestSubmissions, setPreTestSubmissions] = useState(() =>
+    loadJsonStorage(STORAGE_KEYS.PRE_TEST, {})
+  );
+  const [postEvalSubmissions, setPostEvalSubmissions] = useState(() =>
+    loadJsonStorage(STORAGE_KEYS.POST_EVAL, {})
+  );
+  const [smsLogs, setSmsLogs] = useState(() =>
+    loadJsonStorage(STORAGE_KEYS.SMS_LOGS, [])
+  );
+
+  // Participant Account & Login State
+  const [loggedInUserId, setLoggedInUserId] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.SESSION_USER_ID) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [loginIdInput, setLoginIdInput] = useState("");
+  const [loginPasswordInput, setLoginPasswordInput] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [authScreenMode, setAuthScreenMode] = useState("login"); // "login" | "register"
+
+  // Resource Upload Form State
+  const [resForm, setResForm] = useState({
+    title: "",
+    url: "",
+    fileName: "",
+  });
+  const [resNotice, setResNotice] = useState("");
+
+  // Pre-Test & Post-Evaluation Form State
+  const [preAnswersDraft, setPreAnswersDraft] = useState({
+    q1: "A",
+    q2: "B",
+    q3: "A",
+  });
+  const [preNotice, setPreNotice] = useState("");
+
+  const [postEvalDraft, setPostEvalDraft] = useState({
+    rating: "5",
+    relevance: "5",
+    facilitators: "5",
+    comments: "",
+  });
+  const [postNotice, setPostNotice] = useState("");
+
+  // Organizer SMS / Reminder State
+  const [smsTargetMode, setSmsTargetMode] = useState("all"); // "all" | "single"
+  const [smsRecipientId, setSmsRecipientId] = useState(
+    () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
+  );
+  const [smsTemplateType, setSmsTemplateType] = useState("pm_session"); // "morning_session" | "pm_session" | "credentials_reminder" | "custom"
+  const [smsCustomText, setSmsCustomText] = useState(
+    "Reminder: Mag-ready na para sa sunod nga activity. I-open ang attendance portal gamit ang imong ID ug password."
+  );
+  const [smsStatusMsg, setSmsStatusMsg] = useState("");
+
+  // Organizer Resource Add State
+  const [orgResForm, setOrgResForm] = useState({
+    title: "",
+    url: "",
+    fileName: "",
+  });
+
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -186,6 +357,56 @@ export default function App() {
   const flashTimerRef = useRef(null);
   const inFlightPostsRef = useRef(0);
   const lastLocalUpdateAtRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.RESOURCES, JSON.stringify(resources));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [resources]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.PRE_TEST,
+        JSON.stringify(preTestSubmissions)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [preTestSubmissions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.POST_EVAL,
+        JSON.stringify(postEvalSubmissions)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [postEvalSubmissions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SMS_LOGS, JSON.stringify(smsLogs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [smsLogs]);
+
+  useEffect(() => {
+    try {
+      if (loggedInUserId) {
+        localStorage.setItem(STORAGE_KEYS.SESSION_USER_ID, loggedInUserId);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.SESSION_USER_ID);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [loggedInUserId]);
 
   const commitRosterImmediate = useCallback((nextList) => {
     const normalized = normalizeRosterList(nextList);
@@ -238,8 +459,6 @@ export default function App() {
         return;
       }
 
-      // Ayaw i-overwrite ang bag-ong scan/register samtang may nag-save pa nga POST
-      // o sulod sa 1.5s human sa local action
       if (
         silent &&
         (inFlightPostsRef.current > 0 ||
@@ -251,7 +470,9 @@ export default function App() {
       if (!silent) setIsSyncing(true);
       try {
         const res = await fetch(
-          `${SHEET_API_URL}${SHEET_API_URL.includes("?") ? "&" : "?"}_t=${Date.now()}`,
+          `${SHEET_API_URL}${
+            SHEET_API_URL.includes("?") ? "&" : "?"
+          }_t=${Date.now()}`,
           {
             method: "GET",
             cache: "no-store",
@@ -269,7 +490,23 @@ export default function App() {
         if (data && data.ok) {
           const remoteRoster = normalizeRosterList(data.roster);
           if (remoteRoster.length > 0) {
-            commitRosterImmediate(remoteRoster);
+            // Preserve local account credentials (password/phone/email) if sheet columns don't carry them
+            const prevById = new Map(
+              rosterRef.current.map((item) => [item.id.toLowerCase(), item])
+            );
+            const merged = remoteRoster.map((rItem) => {
+              const existing = prevById.get(rItem.id.toLowerCase());
+              return {
+                ...rItem,
+                password:
+                  rItem.password ||
+                  existing?.password ||
+                  generatePasswordForId(rItem.id),
+                phone: rItem.phone || existing?.phone || "",
+                email: rItem.email || existing?.email || "",
+              };
+            });
+            commitRosterImmediate(merged);
             setSyncStatus("Real-time synced sa Google Sheets");
           } else if (seedIfEmpty) {
             const seedRes = await fetch(SHEET_API_URL, {
@@ -313,7 +550,22 @@ export default function App() {
         if (data && data.ok && Array.isArray(data.roster)) {
           const serverRoster = normalizeRosterList(data.roster);
           if (serverRoster.length > 0) {
-            commitRosterImmediate(serverRoster);
+            const prevById = new Map(
+              rosterRef.current.map((item) => [item.id.toLowerCase(), item])
+            );
+            const merged = serverRoster.map((rItem) => {
+              const existing = prevById.get(rItem.id.toLowerCase());
+              return {
+                ...rItem,
+                password:
+                  rItem.password ||
+                  existing?.password ||
+                  generatePasswordForId(rItem.id),
+                phone: rItem.phone || existing?.phone || "",
+                email: rItem.email || existing?.email || "",
+              };
+            });
+            commitRosterImmediate(merged);
           }
           setSyncStatus("Na-save sa Google Sheets");
         }
@@ -366,18 +618,16 @@ export default function App() {
   );
   const [nameTopPct, setNameTopPct] = useState(46);
 
-  const [participantTab, setParticipantTab] = useState("status");
-  const [lookupQuery, setLookupQuery] = useState("");
-  const [checkedParticipantId, setCheckedParticipantId] = useState(
-    () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
-  );
-  const [lookupError, setLookupError] = useState("");
+  // Participant sub-tabs once logged in: "profile" | "logs" | "materials" | "tests"
+  const [participantTab, setParticipantTab] = useState("profile");
 
   const [regForm, setRegForm] = useState({
     name: "",
     province: "Agusan del Norte",
     office: "",
     designation: "",
+    phone: "",
+    email: "",
   });
   const [newlyRegistered, setNewlyRegistered] = useState(null);
 
@@ -448,7 +698,6 @@ export default function App() {
     const nextCount = getLoggedCount(updatedPerson.logs);
     const slotLabel = `${slotInfo.code} — ${slotInfo.label}`;
 
-    setCheckedParticipantId(found.id);
     setSelectedCertParticipantId(found.id);
     triggerGreenScanFlash(updatedPerson, slotLabel, nextCount);
     setScanFeedback({
@@ -592,10 +841,19 @@ export default function App() {
     localStorage.removeItem(STORAGE_KEYS.ROSTER);
     localStorage.removeItem(STORAGE_KEYS.SLOTS);
     localStorage.removeItem(STORAGE_KEYS.MIN_SLOTS);
+    localStorage.removeItem(STORAGE_KEYS.RESOURCES);
+    localStorage.removeItem(STORAGE_KEYS.PRE_TEST);
+    localStorage.removeItem(STORAGE_KEYS.POST_EVAL);
+    localStorage.removeItem(STORAGE_KEYS.SMS_LOGS);
+    localStorage.removeItem(STORAGE_KEYS.SESSION_USER_ID);
     commitRosterImmediate(INITIAL_ROSTER);
     setSlotSchedules(INITIAL_SLOT_SCHEDULES);
     setMinSlotsRequired(2);
-    setCheckedParticipantId(INITIAL_ROSTER[0].id);
+    setResources(INITIAL_RESOURCES);
+    setPreTestSubmissions({});
+    setPostEvalSubmissions({});
+    setSmsLogs([]);
+    setLoggedInUserId("");
     setSelectedCertParticipantId(INITIAL_ROSTER[0].id);
     setNewlyRegistered(null);
     setScanFeedback(null);
@@ -606,13 +864,15 @@ export default function App() {
     const headers = [
       "Participant ID",
       "Full Name",
+      "Phone",
+      "Email",
       "Province",
       "Office / LGU",
       "Designation",
       "08:00 Morning In",
-      "12:00 Morning Out",
-      "13:00 Afternoon In",
-      "17:00 Afternoon Out",
+      "12:00 Morning Break-out",
+      "13:00 Afternoon Break-in",
+      "17:00 Check-out",
       "Logged Slots",
       "Certificate Eligible",
     ];
@@ -622,6 +882,8 @@ export default function App() {
       return [
         p.id,
         p.name,
+        p.phone || "",
+        p.email || "",
         p.province,
         p.office,
         p.designation,
@@ -659,33 +921,47 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const handleParticipantLookup = (e) => {
+  const handleParticipantLogin = (e) => {
     e.preventDefault();
-    const q = lookupQuery.trim().toLowerCase();
-    if (!q) {
-      setLookupError("Ibutang ang imong Participant ID o Full Name.");
+    const idTrim = loginIdInput.trim().toLowerCase();
+    const passTrim = loginPasswordInput.trim();
+    if (!idTrim || !passTrim) {
+      setLoginError("Ibutang ang imong Account ID / Username ug Password.");
       return;
     }
 
     const match = rosterRef.current.find(
-      (p) => p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
+      (p) =>
+        (p.id.toLowerCase() === idTrim ||
+          (p.email && p.email.toLowerCase() === idTrim)) &&
+        String(p.password || "").trim() === passTrim
     );
 
     if (!match) {
-      setLookupError(
-        "Wala makit-i ang ID o pangalan. Puwede ka mag-register sa Registration tab."
+      setLoginError(
+        "Sayop ang Account ID o Password. Kung bag-o ka, mag-register una para mahatagan og account ug password."
       );
       return;
     }
 
-    setLookupError("");
-    setCheckedParticipantId(match.id);
+    setLoginError("");
+    setLoggedInUserId(match.id);
+    setParticipantTab("profile");
+    setLoginIdInput("");
+    setLoginPasswordInput("");
     fetchRosterFromSheet(false, true);
+  };
+
+  const handleParticipantLogout = () => {
+    setLoggedInUserId("");
+    setParticipantTab("profile");
+    setAuthScreenMode("login");
   };
 
   const handleParticipantRegister = (e) => {
     e.preventDefault();
-    if (!regForm.name.trim() || !regForm.office.trim()) return;
+    if (!regForm.name.trim() || !regForm.office.trim() || !regForm.phone.trim())
+      return;
 
     lastLocalUpdateAtRef.current = Date.now();
     const existingNums = rosterRef.current
@@ -696,9 +972,13 @@ export default function App() {
       .filter((n) => !Number.isNaN(n));
     const maxNum = existingNums.length > 0 ? Math.max(...existingNums) : 1003;
     const newId = `DILG-PAR-${maxNum + 1}`;
+    const generatedPass = generatePasswordForId(newId);
 
     const created = {
       id: newId,
+      password: generatedPass,
+      phone: regForm.phone.trim(),
+      email: regForm.email.trim(),
       name: regForm.name.trim(),
       province: regForm.province,
       office: regForm.office.trim(),
@@ -707,15 +987,182 @@ export default function App() {
     };
 
     commitRosterImmediate([created, ...rosterRef.current]);
-    setCheckedParticipantId(newId);
+    setLoggedInUserId(newId);
+    setParticipantTab("profile");
     setNewlyRegistered(created);
+    setSmsLogs((prev) => [
+      {
+        id: `SMS-${Date.now()}`,
+        to: created.phone,
+        recipientName: created.name,
+        type: "Welcome & Account Credentials",
+        message: `DILG PDMU Caraga: Registered ka na! Account ID: ${created.id} | Password: ${created.password}. Gamita kini sa pag-login sa attendance web app.`,
+        sentAt: new Date().toLocaleString(),
+      },
+      ...prev,
+    ]);
     setRegForm({
       name: "",
       province: "Agusan del Norte",
       office: "",
       designation: "",
+      phone: "",
+      email: "",
     });
     postToSheet({ action: "register", participant: created });
+  };
+
+  const handleAddParticipantResource = (e) => {
+    e.preventDefault();
+    if (!loggedInUser || !resForm.title.trim()) return;
+
+    const newItem = {
+      id: `RES-${Date.now()}`,
+      title: resForm.title.trim(),
+      category: "Participant Upload",
+      uploadedBy: `${loggedInUser.name} (${loggedInUser.id})`,
+      url: resForm.url.trim() || "",
+      fileName: resForm.fileName.trim() || "Uploaded-Material.pdf",
+      createdAt: new Date().toLocaleString(),
+    };
+
+    setResources((prev) => [newItem, ...prev]);
+    setResForm({ title: "", url: "", fileName: "" });
+    setResNotice("Na-upload na ang resource material ug makita na dinhi.");
+    postToSheet({ action: "add_resource", resource: newItem });
+  };
+
+  const handleAddOrganizerResource = (e) => {
+    e.preventDefault();
+    if (!orgResForm.title.trim()) return;
+
+    const newItem = {
+      id: `RES-${Date.now()}`,
+      title: orgResForm.title.trim(),
+      category: "Organizer Material",
+      uploadedBy: "Organizer (PDMU Caraga)",
+      url: orgResForm.url.trim() || "",
+      fileName: orgResForm.fileName.trim() || "Organizer-Material.pdf",
+      createdAt: new Date().toLocaleString(),
+    };
+
+    setResources((prev) => [newItem, ...prev]);
+    setOrgResForm({ title: "", url: "", fileName: "" });
+    setResNotice("Na-publish na ang resource material para sa participants.");
+    postToSheet({ action: "add_resource", resource: newItem });
+  };
+
+  const handleSubmitPreTest = (e) => {
+    e.preventDefault();
+    if (!loggedInUser) return;
+
+    let score = 0;
+    PRE_TEST_QUESTIONS.forEach((q) => {
+      if (preAnswersDraft[q.id] === q.correct) score += 1;
+    });
+
+    const record = {
+      participantId: loggedInUser.id,
+      participantName: loggedInUser.name,
+      province: loggedInUser.province,
+      answers: { ...preAnswersDraft },
+      score,
+      total: PRE_TEST_QUESTIONS.length,
+      submittedAt: new Date().toLocaleString(),
+    };
+
+    setPreTestSubmissions((prev) => ({
+      ...prev,
+      [loggedInUser.id]: record,
+    }));
+    setPreNotice(
+      `Na-submit na ang imong Pre-Test! Score: ${score}/${PRE_TEST_QUESTIONS.length}.`
+    );
+    postToSheet({ action: "submit_pre_test", preTest: record });
+  };
+
+  const handleSubmitPostEval = (e) => {
+    e.preventDefault();
+    if (!loggedInUser) return;
+
+    const record = {
+      participantId: loggedInUser.id,
+      participantName: loggedInUser.name,
+      province: loggedInUser.province,
+      rating: Number(postEvalDraft.rating),
+      relevance: Number(postEvalDraft.relevance),
+      facilitators: Number(postEvalDraft.facilitators),
+      comments: postEvalDraft.comments.trim(),
+      submittedAt: new Date().toLocaleString(),
+    };
+
+    setPostEvalSubmissions((prev) => ({
+      ...prev,
+      [loggedInUser.id]: record,
+    }));
+    setPostNotice(
+      "Salamat! Na-submit na ang imong Post-Evaluation ug makita na kini sa Organizer View."
+    );
+    postToSheet({ action: "submit_post_eval", postEval: record });
+  };
+
+  const buildSmsMessageForPerson = (person) => {
+    if (smsTemplateType === "morning_session") {
+      return `DILG PDMU Caraga: Mag-start na ang Morning Session (${slotSchedules["08:00"]}). Palihug i-andam ang imong QR Pass para sa attendance check-in.`;
+    }
+    if (smsTemplateType === "pm_session") {
+      return `DILG PDMU Caraga: Mag-start na ang PM Session (${slotSchedules["13:00"]}). Palihug mobalik sa venue para sa Afternoon Break-in & Check-out.`;
+    }
+    if (smsTemplateType === "credentials_reminder") {
+      return `DILG PDMU Caraga Quick Reminder: Para sa Attendance Web App, ang imong Account ID kay ${person.id} ug Password kay ${person.password}.`;
+    }
+    return `${smsCustomText} (ID: ${person.id} | Pass: ${person.password})`;
+  };
+
+  const handleSendSmsReminders = async (e) => {
+    e.preventDefault();
+    const targets =
+      smsTargetMode === "single"
+        ? roster.filter((p) => p.id === smsRecipientId)
+        : roster;
+
+    if (targets.length === 0) return;
+
+    const timestamp = new Date().toLocaleString();
+    const createdLogs = targets.map((person) => ({
+      id: `SMS-${Date.now()}-${person.id}`,
+      to: person.phone || "No phone registered",
+      recipientName: person.name,
+      participantId: person.id,
+      type:
+        smsTemplateType === "morning_session"
+          ? "Morning Session Alert"
+          : smsTemplateType === "pm_session"
+          ? "PM Session Alert"
+          : smsTemplateType === "credentials_reminder"
+          ? "Account & Password Reminder"
+          : "Custom Activity Alert",
+      message: buildSmsMessageForPerson(person),
+      sentAt: timestamp,
+    }));
+
+    setSmsLogs((prev) => [...createdLogs, ...prev]);
+    setSmsStatusMsg(
+      `Na-dispatch na ang text reminder para sa ${targets.length} ka participant(s).`
+    );
+
+    if (SMS_WEBHOOK_URL) {
+      try {
+        await fetch(SMS_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ messages: createdLogs }),
+        });
+      } catch {
+        // Ignore webhook network error; log already saved
+      }
+    }
+    postToSheet({ action: "send_sms", messages: createdLogs });
   };
 
   const filteredRoster = roster.filter((p) => {
@@ -734,10 +1181,20 @@ export default function App() {
   const activeCertCount = getLoggedCount(activeCertPerson.logs);
   const activeCertEligible = activeCertCount >= minSlotsRequired;
 
-  const participantProfile =
-    roster.find((p) => p.id === checkedParticipantId) || roster[0];
-  const participantLoggedCount = getLoggedCount(participantProfile.logs);
+  // Logged-in participant profile (locked to loggedInUserId in Participant View)
+  const loggedInUser =
+    roster.find((p) => p.id === loggedInUserId) || null;
+  const participantLoggedCount = loggedInUser
+    ? getLoggedCount(loggedInUser.logs)
+    : 0;
   const participantEligible = participantLoggedCount >= minSlotsRequired;
+  const myPreTest = loggedInUser ? preTestSubmissions[loggedInUser.id] : null;
+  const myPostEval = loggedInUser
+    ? postEvalSubmissions[loggedInUser.id]
+    : null;
+
+  const preTestList = Object.values(preTestSubmissions);
+  const postEvalList = Object.values(postEvalSubmissions);
 
   return (
     <div className="min-h-screen bg-[#F3F6FA] text-slate-900 flex flex-col">
@@ -818,127 +1275,476 @@ export default function App() {
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {viewMode === "participant" ? (
-          <div className="space-y-6">
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 print:hidden">
-              <div>
-                <h1 className="text-xl font-extrabold text-[#071B3A]">
-                  Participant Portal
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  Mag-register, tan-awa ang imong check-in / check-out logs, ug
-                  i-check ang imong profile. (QR scan sa venue ra ang mo-log sa
-                  attendance.)
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setParticipantTab("status");
-                    fetchRosterFromSheet(false, true);
-                  }}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                    participantTab === "status"
-                      ? "bg-[#071B3A] text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  <ClipboardCheck className="w-4 h-4 text-[#FACC15]" />
-                  My Check-In / Out Logs
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setParticipantTab("register")}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                    participantTab === "register"
-                      ? "bg-[#071B3A] text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  <UserPlus className="w-4 h-4 text-amber-500" />
-                  Registration &amp; QR Pass
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setParticipantTab("profile")}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                    participantTab === "profile"
-                      ? "bg-[#071B3A] text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  <IdCard className="w-4 h-4 text-amber-500" />
-                  Profile Details
-                </button>
-              </div>
-            </section>
-
-            {participantTab === "status" && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-                  <h2 className="text-base font-extrabold text-[#071B3A]">
-                    Check My Attendance Logs
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    I-enter ang imong Participant ID o Full Name aron makita kung
-                    na-scan na sa organizer ang imong check-in ug check-out.
+          !loggedInUser ? (
+            <div className="space-y-6">
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-xl font-extrabold text-[#071B3A]">
+                    Participant Portal — Login / Register
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                    Mag-login gamit ang imong Account ID ug Password, o
+                    mag-register aron makakuha og account, QR pass, materials,
+                    ug pre/post forms.
                   </p>
-                  <form onSubmit={handleParticipantLookup} className="space-y-3">
-                    <input
-                      type="text"
-                      value={lookupQuery}
-                      onChange={(e) => setLookupQuery(e.target.value)}
-                      placeholder="e.g., DILG-PAR-1001 or Ian Ray"
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#071B3A]"
-                    />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAuthScreenMode("login")}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      authScreenMode === "login"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <Lock className="w-4 h-4 text-[#FACC15]" />
+                    Login with Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthScreenMode("register")}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      authScreenMode === "register"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <UserPlus className="w-4 h-4 text-amber-500" />
+                    New Registration
+                  </button>
+                </div>
+              </section>
+
+              {authScreenMode === "login" ? (
+                <div className="max-w-lg mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-[#071B3A] text-[#FACC15] flex items-center justify-center">
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#071B3A]">
+                        Participant Account Login
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        Gamita ang Account ID (pananglitan: DILG-PAR-1001) ug
+                        Password nga gihatag sa registration.
+                      </p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleParticipantLogin} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Account ID or Email *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={loginIdInput}
+                        onChange={(e) => setLoginIdInput(e.target.value)}
+                        placeholder="e.g., DILG-PAR-1001"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Password *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        value={loginPasswordInput}
+                        onChange={(e) => setLoginPasswordInput(e.target.value)}
+                        placeholder="e.g., PDMU-1001"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    {loginError && (
+                      <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 font-semibold">
+                        {loginError}
+                      </div>
+                    )}
+
                     <button
                       type="submit"
-                      className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                      className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-3 rounded-xl transition cursor-pointer"
                     >
-                      View My Logs
+                      Sign In to My Profile
                     </button>
                   </form>
 
-                  {lookupError && (
-                    <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-900 font-semibold">
-                      {lookupError}
-                    </div>
-                  )}
-
-                  <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1">
-                    <p className="font-bold text-slate-700">
-                      Paalala para sa Certificate:
-                    </p>
-                    <p>
-                      • Ang attendance ma-record ra pinaagi sa QR scan sa
-                      organizer didto sa seminar venue.
-                    </p>
-                    <p>
-                      • Kinahanglan og at least{" "}
-                      <span className="font-bold text-slate-800">
-                        {minSlotsRequired} ka time slots
-                      </span>{" "}
-                      nga naka-log aron mahatagan og certificate.
-                    </p>
+                  <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
+                    Demo credentials para sa test: ID{" "}
+                    <span className="font-bold text-slate-800">
+                      DILG-PAR-1001
+                    </span>{" "}
+                    | Password{" "}
+                    <span className="font-bold text-slate-800">PDMU-1001</span>
                   </div>
-                </section>
+                </div>
+              ) : (
+                <div className="max-w-2xl mx-auto">
+                  <form
+                    onSubmit={handleParticipantRegister}
+                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4"
+                  >
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#071B3A]">
+                        Participant Registration
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Punan ang imong detalye apil ang Phone Number para
+                        makadawat og Account ID, Password, ug session
+                        reminders.
+                      </p>
+                    </div>
 
-                <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={regForm.name}
+                        onChange={(e) =>
+                          setRegForm({ ...regForm, name: e.target.value })
+                        }
+                        placeholder="e.g., Engr. Juanito B. Reyes"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Phone Number (for SMS Reminders) *
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={regForm.phone}
+                          onChange={(e) =>
+                            setRegForm({ ...regForm, phone: e.target.value })
+                          }
+                          placeholder="e.g., 09171234567"
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Email Address (Optional)
+                        </label>
+                        <input
+                          type="email"
+                          value={regForm.email}
+                          onChange={(e) =>
+                            setRegForm({ ...regForm, email: e.target.value })
+                          }
+                          placeholder="e.g., name@lgu.gov.ph"
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Province *
+                      </label>
+                      <select
+                        value={regForm.province}
+                        onChange={(e) =>
+                          setRegForm({ ...regForm, province: e.target.value })
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+                      >
+                        {PROVINCES.map((prov) => (
+                          <option key={prov} value={prov}>
+                            {prov}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        LGU / Municipality / Office *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={regForm.office}
+                        onChange={(e) =>
+                          setRegForm({ ...regForm, office: e.target.value })
+                        }
+                        placeholder="e.g., Municipal Engineering Office — Nasipit"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Designation / Position
+                      </label>
+                      <input
+                        type="text"
+                        value={regForm.designation}
+                        onChange={(e) =>
+                          setRegForm({
+                            ...regForm,
+                            designation: e.target.value,
+                          })
+                        }
+                        placeholder="e.g., Engineer II / Planning Officer"
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full bg-[#FACC15] hover:bg-amber-300 text-[#071B3A] font-extrabold text-sm py-3 rounded-xl transition cursor-pointer shadow-sm"
+                    >
+                      Register &amp; Create My Account
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+          ) : (
+            // LOGGED-IN PARTICIPANT VIEW (Shows only logged-in user's profile, logs, materials, and pre/post tests)
+            <div className="space-y-6">
+              {newlyRegistered && newlyRegistered.id === loggedInUser.id && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-4 text-xs sm:text-sm text-emerald-950 flex flex-wrap items-center justify-between gap-3 print:hidden">
+                  <div>
+                    <span className="font-extrabold">
+                      Welcome, {loggedInUser.name}!
+                    </span>{" "}
+                    Ang imong login account kay{" "}
+                    <span className="font-black underline">
+                      {loggedInUser.id}
+                    </span>{" "}
+                    ug ang imong Password kay{" "}
+                    <span className="font-black underline">
+                      {loggedInUser.password}
+                    </span>{" "}
+                    (Phone: {loggedInUser.phone || "—"}). I-save kini para sa
+                    imong sunod nga login.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNewlyRegistered(null)}
+                    className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 print:hidden">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-xl font-extrabold text-[#071B3A]">
+                      {loggedInUser.name}
+                    </h1>
+                    <span className="text-xs font-extrabold bg-slate-100 text-[#071B3A] px-2.5 py-0.5 rounded-lg border border-slate-200">
+                      {loggedInUser.id}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                    My Participant Account • {loggedInUser.province} •{" "}
+                    {loggedInUser.office}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setParticipantTab("profile")}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      participantTab === "profile"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <IdCard className="w-4 h-4 text-[#FACC15]" />
+                    My Profile &amp; QR
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParticipantTab("logs");
+                      fetchRosterFromSheet(false, true);
+                    }}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      participantTab === "logs"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <ClipboardCheck className="w-4 h-4 text-[#FACC15]" />
+                    Attendance Status ({participantLoggedCount}/4)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setParticipantTab("materials")}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      participantTab === "materials"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <FileText className="w-4 h-4 text-amber-500" />
+                    Resource Materials ({resources.length})
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setParticipantTab("tests")}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                      participantTab === "tests"
+                        ? "bg-[#071B3A] text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    <ClipboardList className="w-4 h-4 text-amber-500" />
+                    Pre-Test &amp; Post-Eval
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleParticipantLogout}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Logout
+                  </button>
+                </div>
+              </section>
+
+              {participantTab === "profile" && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                  <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+                    <div className="border-b border-slate-100 pb-4">
+                      <h2 className="text-lg font-extrabold text-[#071B3A]">
+                        My Profile &amp; Account Credentials
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Ang imong kaugalingong profile ug login credentials para
+                        sa attendance app.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Account ID / Username
+                        </div>
+                        <div className="font-extrabold text-[#071B3A] mt-1">
+                          {loggedInUser.id}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Account Password
+                        </div>
+                        <div className="font-extrabold text-[#071B3A] mt-1">
+                          {loggedInUser.password}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Full Name
+                        </div>
+                        <div className="font-extrabold text-slate-900 mt-1">
+                          {loggedInUser.name}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Phone Number
+                        </div>
+                        <div className="font-bold text-slate-900 mt-1">
+                          {loggedInUser.phone || "Not provided"}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Province / Office
+                        </div>
+                        <div className="font-bold text-slate-900 mt-1">
+                          {loggedInUser.province} • {loggedInUser.office}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                        <div className="text-xs text-slate-500 font-semibold">
+                          Designation &amp; Certificate Status
+                        </div>
+                        <div className="font-bold text-slate-900 mt-1">
+                          {loggedInUser.designation} •{" "}
+                          <span
+                            className={
+                              participantEligible
+                                ? "text-emerald-700"
+                                : "text-amber-700"
+                            }
+                          >
+                            {participantEligible
+                              ? `Qualified (${participantLoggedCount}/4)`
+                              : `Needs ${minSlotsRequired} (${participantLoggedCount}/4)`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center text-center space-y-4">
+                    <span className="text-[11px] font-black uppercase tracking-wider bg-[#071B3A] text-[#FACC15] px-3 py-1 rounded-full">
+                      My Venue QR Pass
+                    </span>
+
+                    <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
+                      <QRCodeSVG
+                        value={loggedInUser.id}
+                        size={148}
+                        bgColor="#FFFFFF"
+                        fgColor="#071B3A"
+                        level="M"
+                      />
+                      <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
+                        {loggedInUser.id}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer print:hidden"
+                    >
+                      <Printer className="w-4 h-4" />
+                      Print My QR Pass
+                    </button>
+                  </section>
+                </div>
+              )}
+
+              {participantTab === "logs" && (
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                       <h2 className="text-lg font-extrabold text-[#071B3A]">
-                        {participantProfile.name}
+                        My Attendance Status (Morning, Break-out, Break-in &amp;
+                        Check-out)
                       </h2>
                       <p className="text-xs text-slate-600">
-                        ID:{" "}
-                        <span className="font-bold text-slate-800">
-                          {participantProfile.id}
-                        </span>{" "}
-                        • {participantProfile.province} •{" "}
-                        {participantProfile.office}
+                        Real-time status sa imong attendance logs gikan sa QR
+                        scan sa organizer.
                       </p>
                     </div>
 
@@ -952,13 +1758,13 @@ export default function App() {
                       {participantLoggedCount}/4 Slots Logged •{" "}
                       {participantEligible
                         ? "Qualified for Certificate"
-                        : "Not Yet Qualified for Certificate"}
+                        : `Needs at least ${minSlotsRequired} slots`}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     {TIME_SLOTS.map((slot) => {
-                      const isLogged = !!participantProfile.logs[slot.id];
+                      const isLogged = !!loggedInUser.logs[slot.id];
                       return (
                         <div
                           key={slot.id}
@@ -993,232 +1799,359 @@ export default function App() {
                     })}
                   </div>
                 </section>
-              </div>
-            )}
+              )}
 
-            {participantTab === "register" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                <form
-                  onSubmit={handleParticipantRegister}
-                  className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4 print:hidden"
-                >
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#071B3A]">
-                      Participant Registration
-                    </h2>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      Punan ang imong detalye aron makakuha og Participant ID ug
-                      QR Pass para i-scan sa organizer sa venue.
-                    </p>
-                  </div>
+              {participantTab === "materials" && (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                  <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#071B3A]">
+                        Resource Materials
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        Mga materials nga gi-provide sa organizer ug mga
+                        na-upload nga materials sa participants.
+                      </p>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={regForm.name}
-                      onChange={(e) =>
-                        setRegForm({ ...regForm, name: e.target.value })
-                      }
-                      placeholder="e.g., Engr. Juanito B. Reyes"
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
+                    <div className="space-y-3">
+                      {resources.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#071B3A] text-[#FACC15]">
+                                {item.category}
+                              </span>
+                              <span className="text-sm font-extrabold text-slate-900">
+                                {item.title}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 mt-1">
+                              File/Ref: {item.fileName} • By:{" "}
+                              {item.uploadedBy} • {item.createdAt}
+                            </div>
+                          </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Province *
-                    </label>
-                    <select
-                      value={regForm.province}
-                      onChange={(e) =>
-                        setRegForm({ ...regForm, province: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
-                    >
-                      {PROVINCES.map((prov) => (
-                        <option key={prov} value={prov}>
-                          {prov}
-                        </option>
+                          {item.url ? (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#071B3A] hover:bg-[#0E2C5C] text-white px-3 py-2 rounded-xl"
+                            >
+                              Open Material
+                              <ExternalLink className="w-3.5 h-3.5 text-[#FACC15]" />
+                            </a>
+                          ) : (
+                            <span className="text-xs font-bold text-slate-600 bg-slate-200/80 px-3 py-1.5 rounded-xl">
+                              {item.fileName}
+                            </span>
+                          )}
+                        </div>
                       ))}
-                    </select>
-                  </div>
+                    </div>
+                  </section>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      LGU / Municipality / Office *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={regForm.office}
-                      onChange={(e) =>
-                        setRegForm({ ...regForm, office: e.target.value })
-                      }
-                      placeholder="e.g., Municipal Engineering Office — Nasipit"
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Designation / Position
-                    </label>
-                    <input
-                      type="text"
-                      value={regForm.designation}
-                      onChange={(e) =>
-                        setRegForm({ ...regForm, designation: e.target.value })
-                      }
-                      placeholder="e.g., Engineer II / Planning Officer"
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full bg-[#FACC15] hover:bg-amber-300 text-[#071B3A] font-extrabold text-sm py-3 rounded-xl transition cursor-pointer shadow-sm"
+                  <form
+                    onSubmit={handleAddParticipantResource}
+                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5"
                   >
-                    Register &amp; Generate My QR Pass
-                  </button>
-                </form>
-
-                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center text-center space-y-4">
-                  <span className="text-[11px] font-black uppercase tracking-wider bg-[#071B3A] text-[#FACC15] px-3 py-1 rounded-full">
-                    Venue QR Pass (Present to Organizer)
-                  </span>
-
-                  {newlyRegistered && (
-                    <div className="w-full rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-900 font-bold">
-                      Registered na! Ipakita kini nga QR Pass sa organizer sa
-                      venue:
-                    </div>
-                  )}
-
-                  <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
-                    <QRCodeSVG
-                      value={participantProfile.id}
-                      size={148}
-                      bgColor="#FFFFFF"
-                      fgColor="#071B3A"
-                      level="M"
-                    />
-                    <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
-                      {participantProfile.id}
-                    </span>
-                  </div>
-
-                  <div>
-                    <div className="text-lg font-extrabold text-[#071B3A]">
-                      {participantProfile.name}
-                    </div>
-                    <div className="text-xs text-slate-600">
-                      {participantProfile.designation} •{" "}
-                      {participantProfile.office}
-                    </div>
-                    <div className="text-xs font-semibold text-slate-500 mt-0.5">
-                      {participantProfile.province}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer print:hidden"
-                  >
-                    <Printer className="w-4 h-4" />
-                    Print QR Pass
-                  </button>
-                </section>
-              </div>
-            )}
-
-            {participantTab === "profile" && (
-              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#071B3A]">
-                      Participant Profile Details
+                    <h2 className="text-base font-extrabold text-[#071B3A]">
+                      Upload Resource Material
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Read-only summary sa imong profile ug attendance logs.
+                    <p className="text-xs text-slate-600">
+                      Mag-upload og resource material (file name o link)
+                      diretso sa imong view.
                     </p>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setParticipantTab("status")}
-                    className="text-xs font-bold bg-[#071B3A] text-white px-3.5 py-2 rounded-xl cursor-pointer"
-                  >
-                    Switch / Search Another ID
-                  </button>
-                </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Material Title *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={resForm.title}
+                        onChange={(e) =>
+                          setResForm({ ...resForm, title: e.target.value })
+                        }
+                        placeholder="e.g., LGU Progress Presentation"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      Participant ID
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Attach File (Optional)
+                      </label>
+                      <input
+                        type="file"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            setResForm((prev) => ({
+                              ...prev,
+                              fileName: f.name,
+                              title: prev.title || f.name,
+                            }));
+                          }
+                        }}
+                        className="w-full text-xs text-slate-600"
+                      />
                     </div>
-                    <div className="font-extrabold text-[#071B3A] mt-1">
-                      {participantProfile.id}
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Document / Drive Link (Optional)
+                      </label>
+                      <input
+                        type="url"
+                        value={resForm.url}
+                        onChange={(e) =>
+                          setResForm({ ...resForm, url: e.target.value })
+                        }
+                        placeholder="https://..."
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
                     </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      Full Name
-                    </div>
-                    <div className="font-extrabold text-slate-900 mt-1">
-                      {participantProfile.name}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      Province
-                    </div>
-                    <div className="font-bold text-slate-900 mt-1">
-                      {participantProfile.province}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      LGU / Municipality / Office
-                    </div>
-                    <div className="font-bold text-slate-900 mt-1">
-                      {participantProfile.office}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      Designation / Position
-                    </div>
-                    <div className="font-bold text-slate-900 mt-1">
-                      {participantProfile.designation}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                    <div className="text-xs text-slate-500 font-semibold">
-                      Certificate Qualification
-                    </div>
-                    <div
-                      className={`font-extrabold mt-1 ${
-                        participantEligible
-                          ? "text-emerald-700"
-                          : "text-amber-700"
-                      }`}
+
+                    {resNotice && (
+                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs font-bold text-emerald-800">
+                        {resNotice}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full inline-flex items-center justify-center gap-2 bg-[#FACC15] hover:bg-amber-300 text-[#071B3A] font-extrabold text-sm py-2.5 rounded-xl transition cursor-pointer"
                     >
-                      {participantEligible
-                        ? `Eligible (${participantLoggedCount}/4 logged)`
-                        : `Needs ${minSlotsRequired} slots (${participantLoggedCount}/4 logged)`}
-                    </div>
-                  </div>
+                      <Upload className="w-4 h-4" />
+                      Upload Material
+                    </button>
+                  </form>
                 </div>
-              </section>
-            )}
-          </div>
+              )}
+
+              {participantTab === "tests" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                  {/* Pre-Test Form (Participant can answer & check own pre-test) */}
+                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-lg font-extrabold text-[#071B3A]">
+                          Pre-Test Form
+                        </h2>
+                        <p className="text-xs text-slate-600">
+                          Tubaga sa dili pa magsugod ang activity ug i-check
+                          ang imong pre-test record dinhi.
+                        </p>
+                      </div>
+                      {myPreTest && (
+                        <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                          Score: {myPreTest.score}/{myPreTest.total}
+                        </span>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSubmitPreTest} className="space-y-4">
+                      {PRE_TEST_QUESTIONS.map((q) => (
+                        <div
+                          key={q.id}
+                          className="rounded-xl border border-slate-200 p-3.5 space-y-2 bg-slate-50/50"
+                        >
+                          <p className="text-xs font-extrabold text-slate-900">
+                            {q.question}
+                          </p>
+                          <div className="space-y-1.5">
+                            {q.options.map((opt) => {
+                              const letter = opt.charAt(0);
+                              return (
+                                <label
+                                  key={opt}
+                                  className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                >
+                                  <input
+                                    type="radio"
+                                    name={q.id}
+                                    value={letter}
+                                    checked={preAnswersDraft[q.id] === letter}
+                                    onChange={() =>
+                                      setPreAnswersDraft((prev) => ({
+                                        ...prev,
+                                        [q.id]: letter,
+                                      }))
+                                    }
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+
+                      {preNotice && (
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                          {preNotice}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                      >
+                        {myPreTest ? "Update My Pre-Test" : "Submit Pre-Test"}
+                      </button>
+                    </form>
+
+                    {myPreTest && (
+                      <div className="pt-3 border-t border-slate-100 text-xs text-slate-600">
+                        Last Submitted: {myPreTest.submittedAt} • Score:{" "}
+                        <span className="font-bold text-slate-900">
+                          {myPreTest.score}/{myPreTest.total}
+                        </span>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Post-Evaluation Form (Participant can answer & check own post-eval) */}
+                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-lg font-extrabold text-[#071B3A]">
+                          Post-Evaluation Form
+                        </h2>
+                        <p className="text-xs text-slate-600">
+                          I-evaluate ang activity. Ang detailed results makita sa
+                          Organizer View.
+                        </p>
+                      </div>
+                      {myPostEval && (
+                        <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                          Completed
+                        </span>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSubmitPostEval} className="space-y-3.5">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Overall Activity Rating (1–5)
+                        </label>
+                        <select
+                          value={postEvalDraft.rating}
+                          onChange={(e) =>
+                            setPostEvalDraft({
+                              ...postEvalDraft,
+                              rating: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="5">5 — Excellent</option>
+                          <option value="4">4 — Very Good</option>
+                          <option value="3">3 — Satisfactory</option>
+                          <option value="2">2 — Fair</option>
+                          <option value="1">1 — Needs Improvement</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Topic Relevance to Work (1–5)
+                        </label>
+                        <select
+                          value={postEvalDraft.relevance}
+                          onChange={(e) =>
+                            setPostEvalDraft({
+                              ...postEvalDraft,
+                              relevance: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="5">5 — Highly Relevant</option>
+                          <option value="4">4 — Relevant</option>
+                          <option value="3">3 — Moderately Relevant</option>
+                          <option value="2">2 — Slightly Relevant</option>
+                          <option value="1">1 — Not Relevant</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Resource Persons / Facilitators (1–5)
+                        </label>
+                        <select
+                          value={postEvalDraft.facilitators}
+                          onChange={(e) =>
+                            setPostEvalDraft({
+                              ...postEvalDraft,
+                              facilitators: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="5">5 — Outstanding</option>
+                          <option value="4">4 — Good</option>
+                          <option value="3">3 — Fair</option>
+                          <option value="2">2 — Below Average</option>
+                          <option value="1">1 — Poor</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Feedback / Suggestions
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={postEvalDraft.comments}
+                          onChange={(e) =>
+                            setPostEvalDraft({
+                              ...postEvalDraft,
+                              comments: e.target.value,
+                            })
+                          }
+                          placeholder="Unsa ang imong feedback sa session?"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      {postNotice && (
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                          {postNotice}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="w-full bg-[#FACC15] hover:bg-amber-300 text-[#071B3A] font-extrabold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                      >
+                        {myPostEval
+                          ? "Update My Post-Evaluation"
+                          : "Submit Post-Evaluation"}
+                      </button>
+                    </form>
+
+                    {myPostEval && (
+                      <div className="pt-3 border-t border-slate-100 text-xs text-slate-600">
+                        Submitted: {myPostEval.submittedAt} • Rating:{" "}
+                        <span className="font-bold text-slate-900">
+                          {myPostEval.rating}/5
+                        </span>
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+            </div>
+          )
         ) : (
+          // ORGANIZER DESK VIEW
           <div className="space-y-6">
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 print:hidden">
               <div>
@@ -1226,8 +2159,8 @@ export default function App() {
                   Organizer Control Desk
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Direct Live Scan Mode: Itutok lang ang camera sa QR code—mo-green
-                  dayon, mo-notify nga na-scan successfully, ug mo-log matik.
+                  Direct Live Scan Mode, Roster, Time Slots, SMS Reminders,
+                  Pre/Post Results, ug Certificate Designer.
                 </p>
               </div>
 
@@ -1272,6 +2205,32 @@ export default function App() {
                 >
                   <Clock className="w-4 h-4 text-amber-500" />
                   Time Slots
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrgTab("sms")}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    orgTab === "sms"
+                      ? "bg-[#071B3A] text-white"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <MessageSquare className="w-4 h-4 text-amber-500" />
+                  SMS &amp; Reminders
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrgTab("evaluations")}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    orgTab === "evaluations"
+                      ? "bg-[#071B3A] text-white"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <ClipboardList className="w-4 h-4 text-amber-500" />
+                  Pre/Post Results ({preTestList.length + postEvalList.length})
                 </button>
 
                 <button
@@ -1514,7 +2473,7 @@ export default function App() {
                   <table className="w-full text-left border-collapse text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 bg-slate-50">
-                        <th className="py-3 px-3">Participant</th>
+                        <th className="py-3 px-3">Participant &amp; Account</th>
                         <th className="py-3 px-3">Province / Office</th>
                         {TIME_SLOTS.map((s) => (
                           <th key={s.id} className="py-3 px-3 text-center">
@@ -1536,7 +2495,8 @@ export default function App() {
                                 {person.name}
                               </div>
                               <div className="text-xs text-slate-500">
-                                {person.id} • {person.designation}
+                                {person.id} • Pass: {person.password} •{" "}
+                                {person.phone || "No phone"}
                               </div>
                             </td>
                             <td className="py-3 px-3">
@@ -1674,6 +2634,319 @@ export default function App() {
                   Save Schedule &amp; Rule
                 </button>
               </section>
+            )}
+
+            {orgTab === "sms" && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                <form
+                  onSubmit={handleSendSmsReminders}
+                  className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4"
+                >
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#071B3A]">
+                      Send Text / SMS Notifications &amp; Reminders
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Magpadala og session alert (Morning / PM) o quick
+                      reminder sa ilang Account ID &amp; Password.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Recipients
+                    </label>
+                    <select
+                      value={smsTargetMode}
+                      onChange={(e) => setSmsTargetMode(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="all">
+                        All Registered Participants ({roster.length})
+                      </option>
+                      <option value="single">Single Participant</option>
+                    </select>
+                  </div>
+
+                  {smsTargetMode === "single" && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Select Participant
+                      </label>
+                      <select
+                        value={smsRecipientId}
+                        onChange={(e) => setSmsRecipientId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {roster.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.phone || "No phone"})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Notification Type
+                    </label>
+                    <select
+                      value={smsTemplateType}
+                      onChange={(e) => setSmsTemplateType(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="morning_session">
+                        Morning Session Starting Reminder
+                      </option>
+                      <option value="pm_session">
+                        PM Session Starting Reminder
+                      </option>
+                      <option value="credentials_reminder">
+                        Quick Reminder: Account ID &amp; Password
+                      </option>
+                      <option value="custom">Custom Message</option>
+                    </select>
+                  </div>
+
+                  {smsTemplateType === "custom" && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Custom Text Message
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={smsCustomText}
+                        onChange={(e) => setSmsCustomText(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {smsStatusMsg && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                      {smsStatusMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-2 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 text-[#FACC15]" />
+                    Dispatch SMS / Reminder
+                  </button>
+                </form>
+
+                <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                  <h2 className="text-base font-extrabold text-[#071B3A]">
+                    Dispatched SMS &amp; Quick Reminder Log ({smsLogs.length})
+                  </h2>
+
+                  {smsLogs.length === 0 ? (
+                    <div className="text-sm text-slate-400 py-10 text-center">
+                      Wala pay na-dispatch nga text reminder karon.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                      {smsLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/70 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-extrabold text-[#071B3A]">
+                              {log.recipientName} • {log.to}
+                            </div>
+                            <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
+                              {log.type} • {log.sentAt}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-700">{log.message}</p>
+                          {log.to && log.to.startsWith("09") && (
+                            <a
+                              href={`sms:${log.to}?body=${encodeURIComponent(
+                                log.message
+                              )}`}
+                              className="inline-block text-[11px] font-bold text-[#071B3A] underline pt-0.5"
+                            >
+                              Open in Phone SMS App ({log.to})
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {orgTab === "evaluations" && (
+              <div className="space-y-6">
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+                  <h2 className="text-lg font-extrabold text-[#071B3A]">
+                    Pre-Test Results ({preTestList.length} Submissions)
+                  </h2>
+                  {preTestList.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Wala pay participant nga naka-submit sa Pre-Test.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 bg-slate-50">
+                            <th className="py-2.5 px-3">Participant</th>
+                            <th className="py-2.5 px-3">Province</th>
+                            <th className="py-2.5 px-3 text-center">Score</th>
+                            <th className="py-2.5 px-3 text-right">
+                              Submitted At
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {preTestList.map((item) => (
+                            <tr key={item.participantId}>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">
+                                {item.participantName} ({item.participantId})
+                              </td>
+                              <td className="py-2.5 px-3 text-xs text-slate-600">
+                                {item.province}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-extrabold text-emerald-700">
+                                {item.score}/{item.total}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-xs text-slate-500">
+                                {item.submittedAt}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+                  <h2 className="text-lg font-extrabold text-[#071B3A]">
+                    Post-Evaluation Results ({postEvalList.length} Submissions)
+                  </h2>
+                  {postEvalList.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Wala pay participant nga naka-submit sa Post-Evaluation.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 bg-slate-50">
+                            <th className="py-2.5 px-3">Participant</th>
+                            <th className="py-2.5 px-3 text-center">
+                              Overall
+                            </th>
+                            <th className="py-2.5 px-3 text-center">
+                              Relevance
+                            </th>
+                            <th className="py-2.5 px-3 text-center">
+                              Facilitators
+                            </th>
+                            <th className="py-2.5 px-3">Comments</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {postEvalList.map((ev) => (
+                            <tr key={ev.participantId}>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">
+                                {ev.participantName} ({ev.participantId})
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold">
+                                {ev.rating}/5
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold">
+                                {ev.relevance}/5
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold">
+                                {ev.facilitators}/5
+                              </td>
+                              <td className="py-2.5 px-3 text-xs text-slate-700">
+                                {ev.comments || "—"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                {/* Organizer Resource Materials Publisher */}
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                  <h2 className="text-lg font-extrabold text-[#071B3A]">
+                    Publish Organizer Resource Material
+                  </h2>
+                  <form
+                    onSubmit={handleAddOrganizerResource}
+                    className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Title *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={orgResForm.title}
+                        onChange={(e) =>
+                          setOrgResForm({
+                            ...orgResForm,
+                            title: e.target.value,
+                          })
+                        }
+                        placeholder="e.g., Day 2 Presentation Deck"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        File Name
+                      </label>
+                      <input
+                        type="text"
+                        value={orgResForm.fileName}
+                        onChange={(e) =>
+                          setOrgResForm({
+                            ...orgResForm,
+                            fileName: e.target.value,
+                          })
+                        }
+                        placeholder="e.g., Day2-Deck.pdf"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Link URL
+                      </label>
+                      <input
+                        type="url"
+                        value={orgResForm.url}
+                        onChange={(e) =>
+                          setOrgResForm({ ...orgResForm, url: e.target.value })
+                        }
+                        placeholder="https://..."
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-1.5 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 px-4 rounded-xl cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4 text-[#FACC15]" />
+                      Add Material
+                    </button>
+                  </form>
+                </section>
+              </div>
             )}
 
             {orgTab === "certificate" && (
