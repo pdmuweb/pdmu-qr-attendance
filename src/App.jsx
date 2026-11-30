@@ -18,7 +18,14 @@ import {
   IdCard,
   ClipboardCheck,
   Camera,
+  RotateCcw,
 } from "lucide-react";
+
+const STORAGE_KEYS = {
+  ROSTER: "pdmu_caraga_roster_v1",
+  SLOTS: "pdmu_caraga_slot_schedules_v1",
+  MIN_SLOTS: "pdmu_caraga_min_slots_v1",
+};
 
 const TIME_SLOTS = [
   { id: "08:00", code: "08:00", label: "Morning In (AM Arrival)" },
@@ -54,6 +61,13 @@ const INITIAL_ROSTER = [
   },
 ];
 
+const INITIAL_SLOT_SCHEDULES = {
+  "08:00": "07:30 AM – 09:00 AM",
+  "12:00": "11:45 AM – 12:30 PM",
+  "13:00": "12:45 PM – 02:00 PM",
+  "17:00": "04:30 PM – 06:00 PM",
+};
+
 const PROVINCES = [
   "Agusan del Norte",
   "Agusan del Sur",
@@ -67,18 +81,52 @@ function getLoggedCount(logs) {
   return TIME_SLOTS.filter((s) => !!logs?.[s.id]).length;
 }
 
+function loadSavedRoster() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.ROSTER);
+    if (!raw) return INITIAL_ROSTER;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ROSTER;
+  } catch {
+    return INITIAL_ROSTER;
+  }
+}
+
+function loadSavedSlots() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SLOTS);
+    if (!raw) return INITIAL_SLOT_SCHEDULES;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? { ...INITIAL_SLOT_SCHEDULES, ...parsed }
+      : INITIAL_SLOT_SCHEDULES;
+  } catch {
+    return INITIAL_SLOT_SCHEDULES;
+  }
+}
+
+function loadSavedMinSlots() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.MIN_SLOTS);
+    const num = Number(raw);
+    return num >= 1 && num <= 4 ? num : 2;
+  } catch {
+    return 2;
+  }
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState("participant");
 
-  // Organizer States
+  // Organizer States (persisted in localStorage)
   const [orgTab, setOrgTab] = useState("scanner");
   const [activeSlot, setActiveSlot] = useState("08:00");
-  const [roster, setRoster] = useState(INITIAL_ROSTER);
+  const [roster, setRoster] = useState(loadSavedRoster);
   const [scanInput, setScanInput] = useState("");
   const [scanFeedback, setScanFeedback] = useState(null);
   const [rosterSearch, setRosterSearch] = useState("");
   const [provinceFilter, setProvinceFilter] = useState("All");
-  const [minSlotsRequired, setMinSlotsRequired] = useState(2);
+  const [minSlotsRequired, setMinSlotsRequired] = useState(loadSavedMinSlots);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
 
@@ -91,24 +139,40 @@ export default function App() {
 
   useEffect(() => {
     rosterRef.current = roster;
+    try {
+      localStorage.setItem(STORAGE_KEYS.ROSTER, JSON.stringify(roster));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [roster]);
 
   useEffect(() => {
     activeSlotRef.current = activeSlot;
   }, [activeSlot]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.MIN_SLOTS, String(minSlotsRequired));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [minSlotsRequired]);
+
   // Time Slots State
-  const [slotSchedules, setSlotSchedules] = useState({
-    "08:00": "07:30 AM – 09:00 AM",
-    "12:00": "11:45 AM – 12:30 PM",
-    "13:00": "12:45 PM – 02:00 PM",
-    "17:00": "04:30 PM – 06:00 PM",
-  });
+  const [slotSchedules, setSlotSchedules] = useState(loadSavedSlots);
   const [slotSavedNotice, setSlotSavedNotice] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SLOTS, JSON.stringify(slotSchedules));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [slotSchedules]);
 
   // Organizer Certificate Designer States
   const [selectedCertParticipantId, setSelectedCertParticipantId] = useState(
-    INITIAL_ROSTER[0].id
+    () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
   );
   const [customCertBg, setCustomCertBg] = useState(null);
   const [customCertName, setCustomCertName] = useState("");
@@ -126,7 +190,7 @@ export default function App() {
   const [participantTab, setParticipantTab] = useState("status");
   const [lookupQuery, setLookupQuery] = useState("");
   const [checkedParticipantId, setCheckedParticipantId] = useState(
-    INITIAL_ROSTER[0].id
+    () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
   );
   const [lookupError, setLookupError] = useState("");
 
@@ -193,7 +257,7 @@ export default function App() {
     setScanInput("");
   };
 
-  // Live Camera Stream + Continuous jsQR Frame Decoder (No green overlay block)
+  // Live Camera Stream + Continuous jsQR Frame Decoder
   useEffect(() => {
     const stopCamera = () => {
       if (rafRef.current) {
@@ -245,7 +309,10 @@ export default function App() {
             if (code && code.data) {
               const decoded = String(code.data).trim();
               const now = Date.now();
-              if (decoded && !(decoded === lastCode && now - lastScanAt < 2200)) {
+              if (
+                decoded &&
+                !(decoded === lastCode && now - lastScanAt < 2200)
+              ) {
                 lastCode = decoded;
                 lastScanAt = now;
                 handleOrganizerScan(decoded);
@@ -311,6 +378,19 @@ export default function App() {
           : p
       )
     );
+  };
+
+  const handleResetDemoData = () => {
+    localStorage.removeItem(STORAGE_KEYS.ROSTER);
+    localStorage.removeItem(STORAGE_KEYS.SLOTS);
+    localStorage.removeItem(STORAGE_KEYS.MIN_SLOTS);
+    setRoster(INITIAL_ROSTER);
+    setSlotSchedules(INITIAL_SLOT_SCHEDULES);
+    setMinSlotsRequired(2);
+    setCheckedParticipantId(INITIAL_ROSTER[0].id);
+    setSelectedCertParticipantId(INITIAL_ROSTER[0].id);
+    setNewlyRegistered(null);
+    setScanFeedback(null);
   };
 
   const handleExportCsv = () => {
@@ -397,8 +477,15 @@ export default function App() {
     e.preventDefault();
     if (!regForm.name.trim() || !regForm.office.trim()) return;
 
-    const nextNum = 1001 + roster.length;
-    const newId = `DILG-PAR-${nextNum}`;
+    const existingNums = roster
+      .map((p) => {
+        const m = String(p.id).match(/(\d+)$/);
+        return m ? Number(m[1]) : 1000;
+      })
+      .filter((n) => !Number.isNaN(n));
+    const maxNum = existingNums.length > 0 ? Math.max(...existingNums) : 1003;
+    const newId = `DILG-PAR-${maxNum + 1}`;
+
     const created = {
       id: newId,
       name: regForm.name.trim(),
@@ -957,6 +1044,16 @@ export default function App() {
                 >
                   <Award className="w-4 h-4 text-amber-500" />
                   Certificate Designer
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetDemoData}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
+                  title="Reset roster to initial demo participants"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset
                 </button>
               </div>
             </section>
