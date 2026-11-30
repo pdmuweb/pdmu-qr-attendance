@@ -119,6 +119,27 @@ function loadSavedMinSlots() {
   }
 }
 
+function playScanBeep() {
+  try {
+    const AudioCtx =
+      window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(980, ctx.currentTime);
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.17);
+  } catch {
+    // Ignore audio restrictions
+  }
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState("participant");
 
@@ -128,6 +149,7 @@ export default function App() {
   const [roster, setRoster] = useState(loadSavedRoster);
   const [scanInput, setScanInput] = useState("");
   const [scanFeedback, setScanFeedback] = useState(null);
+  const [scanSuccessFlash, setScanSuccessFlash] = useState(null);
   const [rosterSearch, setRosterSearch] = useState("");
   const [provinceFilter, setProvinceFilter] = useState("All");
   const [minSlotsRequired, setMinSlotsRequired] = useState(loadSavedMinSlots);
@@ -142,6 +164,7 @@ export default function App() {
   const rafRef = useRef(null);
   const rosterRef = useRef(roster);
   const activeSlotRef = useRef(activeSlot);
+  const flashTimerRef = useRef(null);
 
   useEffect(() => {
     rosterRef.current = roster;
@@ -175,41 +198,47 @@ export default function App() {
     }
   }, [slotSchedules]);
 
-  const fetchRosterFromSheet = useCallback(async (seedIfEmpty = false) => {
-    if (!SHEET_API_URL) {
-      setSyncStatus("Local mode (walay Sheet URL)");
-      return;
-    }
-    setIsSyncing(true);
-    try {
-      const res = await fetch(SHEET_API_URL, { method: "GET" });
-      const data = await res.json();
-      if (data && data.ok) {
-        if (Array.isArray(data.roster) && data.roster.length > 0) {
-          setRoster(data.roster);
-          setSyncStatus("Synced sa Google Sheets");
-        } else if (seedIfEmpty) {
-          const seedRes = await fetch(SHEET_API_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({
-              action: "sync_initial",
-              roster: INITIAL_ROSTER,
-            }),
-          });
-          const seedData = await seedRes.json();
-          if (seedData && seedData.ok && Array.isArray(seedData.roster)) {
-            setRoster(seedData.roster);
-          }
-          setSyncStatus("Na-initialize sa Google Sheets");
-        }
+  const fetchRosterFromSheet = useCallback(
+    async (seedIfEmpty = false, silent = false) => {
+      if (!SHEET_API_URL) {
+        if (!silent) setSyncStatus("Local mode (walay Sheet URL)");
+        return;
       }
-    } catch {
-      setSyncStatus("Offline / Dili ma-reach ang Sheet");
-    } finally {
-      setIsSyncing(false);
-    }
-  }, []);
+      if (!silent) setIsSyncing(true);
+      try {
+        const res = await fetch(SHEET_API_URL, {
+          method: "GET",
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (data && data.ok) {
+          if (Array.isArray(data.roster) && data.roster.length > 0) {
+            setRoster(data.roster);
+            setSyncStatus("Real-time synced sa Google Sheets");
+          } else if (seedIfEmpty) {
+            const seedRes = await fetch(SHEET_API_URL, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify({
+                action: "sync_initial",
+                roster: INITIAL_ROSTER,
+              }),
+            });
+            const seedData = await seedRes.json();
+            if (seedData && seedData.ok && Array.isArray(seedData.roster)) {
+              setRoster(seedData.roster);
+            }
+            setSyncStatus("Na-initialize sa Google Sheets");
+          }
+        }
+      } catch {
+        if (!silent) setSyncStatus("Offline / Dili ma-reach ang Sheet");
+      } finally {
+        if (!silent) setIsSyncing(false);
+      }
+    },
+    []
+  );
 
   const postToSheet = useCallback(async (payload) => {
     if (!SHEET_API_URL) return;
@@ -233,7 +262,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchRosterFromSheet(true);
+    fetchRosterFromSheet(true, false);
+    if (!SHEET_API_URL) return;
+    const interval = setInterval(() => {
+      fetchRosterFromSheet(false, true);
+    }, 4000);
+    return () => clearInterval(interval);
   }, [fetchRosterFromSheet]);
 
   const [selectedCertParticipantId, setSelectedCertParticipantId] = useState(
@@ -268,6 +302,26 @@ export default function App() {
 
   const currentSlotObj =
     TIME_SLOTS.find((s) => s.id === activeSlot) || TIME_SLOTS[0];
+
+  const triggerGreenScanFlash = (person, slotLabel, count) => {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    setScanSuccessFlash({
+      name: person.name,
+      id: person.id,
+      slotLabel,
+      count,
+    });
+    playScanBeep();
+    flashTimerRef.current = setTimeout(() => {
+      setScanSuccessFlash(null);
+    }, 1800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   const handleOrganizerScan = (rawValue) => {
     const raw = (rawValue ?? scanInput).trim();
@@ -304,15 +358,19 @@ export default function App() {
       ...found,
       logs: { ...found.logs, [slotId]: true },
     };
+    const nextCount = getLoggedCount(updatedPerson.logs);
+    const slotLabel = `${slotInfo.code} — ${slotInfo.label}`;
 
     setRoster((prev) =>
       prev.map((p) => (p.id === found.id ? updatedPerson : p))
     );
+    setCheckedParticipantId(found.id);
     setSelectedCertParticipantId(found.id);
+    triggerGreenScanFlash(updatedPerson, slotLabel, nextCount);
     setScanFeedback({
       type: "success",
       participant: updatedPerson,
-      slotLabel: `${slotInfo.code} — ${slotInfo.label}`,
+      slotLabel,
       timeRecorded: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -456,6 +514,7 @@ export default function App() {
     setSelectedCertParticipantId(INITIAL_ROSTER[0].id);
     setNewlyRegistered(null);
     setScanFeedback(null);
+    setScanSuccessFlash(null);
   };
 
   const handleExportCsv = () => {
@@ -523,7 +582,7 @@ export default function App() {
       return;
     }
 
-    await fetchRosterFromSheet(false);
+    await fetchRosterFromSheet(false, true);
     const match = rosterRef.current.find(
       (p) => p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
     );
@@ -543,7 +602,7 @@ export default function App() {
     e.preventDefault();
     if (!regForm.name.trim() || !regForm.office.trim()) return;
 
-    await fetchRosterFromSheet(false);
+    await fetchRosterFromSheet(false, true);
     const existingNums = rosterRef.current
       .map((p) => {
         const m = String(p.id).match(/(\d+)$/);
@@ -623,7 +682,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchRosterFromSheet(false)}
+              onClick={() => fetchRosterFromSheet(false, false)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#0D2752] hover:bg-white/15 text-slate-200 border border-white/10 transition cursor-pointer"
               title="Refresh data from Google Sheets"
             >
@@ -1073,8 +1132,8 @@ export default function App() {
                   Organizer Control Desk
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Direct Live Scan Mode: Itutok lang ang camera sa QR code—ma-detect
-                  dayon, mailhan kung kang kinsa, ug mo-log matik.
+                  Direct Live Scan Mode: Itutok lang ang camera sa QR code—mo-green
+                  dayon, mo-notify nga na-scan successfully, ug mo-log matik.
                 </p>
               </div>
 
@@ -1096,7 +1155,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setOrgTab("roster");
-                    fetchRosterFromSheet(false);
+                    fetchRosterFromSheet(false, false);
                   }}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                     orgTab === "roster"
@@ -1183,7 +1242,13 @@ export default function App() {
             {orgTab === "scanner" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center">
-                  <div className="w-full max-w-md mb-4 overflow-hidden rounded-2xl border-4 border-[#071B3A] bg-black shadow-lg relative min-h-[280px] flex items-center justify-center">
+                  <div
+                    className={`w-full max-w-md mb-4 overflow-hidden rounded-2xl border-4 bg-black shadow-lg relative min-h-[280px] flex items-center justify-center transition-all duration-200 ${
+                      scanSuccessFlash
+                        ? "border-emerald-400 ring-4 ring-emerald-400/50"
+                        : "border-[#071B3A]"
+                    }`}
+                  >
                     <video
                       ref={videoRef}
                       playsInline
@@ -1191,7 +1256,37 @@ export default function App() {
                       className="w-full h-72 object-cover"
                     />
                     <canvas ref={canvasRef} className="hidden" />
-                    <div className="pointer-events-none absolute inset-6 border-2 border-[#FACC15]/80 rounded-xl" />
+
+                    {/* Live / Green Scan Indicator Frame */}
+                    <div
+                      className={`pointer-events-none absolute inset-6 border-2 rounded-xl transition-colors duration-200 ${
+                        scanSuccessFlash
+                          ? "border-emerald-400 bg-emerald-500/15"
+                          : "border-emerald-400/60"
+                      }`}
+                    />
+
+                    <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 bg-black/70 text-white text-[11px] font-bold px-2.5 py-1 rounded-full">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      {scanSuccessFlash ? "SCAN SUCCESSFUL" : "SCANNING QR..."}
+                    </div>
+
+                    {scanSuccessFlash && (
+                      <div className="pointer-events-none absolute inset-x-4 bottom-4 rounded-xl bg-emerald-600/95 text-white px-4 py-3 shadow-xl border border-emerald-200">
+                        <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide">
+                          <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                          Na-scan &amp; Na-log Successfully!
+                        </div>
+                        <div className="text-sm font-extrabold mt-0.5">
+                          {scanSuccessFlash.name} ({scanSuccessFlash.id})
+                        </div>
+                        <div className="text-[11px] text-emerald-100 font-semibold">
+                          {scanSuccessFlash.slotLabel} • Total Logs:{" "}
+                          {scanSuccessFlash.count}/4
+                        </div>
+                      </div>
+                    )}
+
                     {!isCameraActive && (
                       <div className="absolute inset-0 bg-[#071B3A]/95 text-white flex flex-col items-center justify-center p-4 text-center">
                         <Camera className="w-12 h-12 text-[#FACC15] mb-2 animate-bounce" />
@@ -1211,7 +1306,7 @@ export default function App() {
                     <span className="font-extrabold text-[#071B3A]">
                       {currentSlotObj.code} — {currentSlotObj.label}
                     </span>
-                    . Itutok lang ang QR code sa camera—mo-detect dayon ug mo-log
+                    . Itutok lang ang QR code sa camera—mo-green dayon ug mo-log
                     matik.
                   </div>
 
@@ -1243,10 +1338,10 @@ export default function App() {
                       {scanFeedback.message}
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-2">
-                      <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-4 space-y-2">
+                      <div className="flex items-center gap-2 text-emerald-800 font-extrabold text-sm">
                         <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                        Na-detect &amp; Na-log Matik!
+                        Scan Successful &amp; Logged!
                       </div>
                       <p className="text-base font-extrabold text-slate-900">
                         {scanFeedback.participant.name}
