@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Html5Qrcode } from "html5-qrcode";
+import jsQR from "jsqr";
 import { QRCodeSVG } from "qrcode.react";
 import {
   ShieldCheck,
@@ -82,7 +82,10 @@ export default function App() {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
 
-  const html5QrCodeRef = useRef(null);
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
   const rosterRef = useRef(roster);
   const activeSlotRef = useRef(activeSlot);
 
@@ -164,7 +167,7 @@ export default function App() {
     if (!found) {
       setScanFeedback({
         type: "error",
-        message: `Walay nakita nga participant para sa QR "${raw}".`,
+        message: `Na-detect ang QR (${raw}), pero wala makit-i sa roster.`,
       });
       return;
     }
@@ -190,90 +193,113 @@ export default function App() {
     setScanInput("");
   };
 
-  // Live Camera QR Scanner (reads fresh roster & activeSlot via refs)
+  // Live Camera Stream + Continuous jsQR Frame Decoder (No green overlay block)
   useEffect(() => {
-    if (viewMode !== "organizer" || orgTab !== "scanner") {
-      const existing = html5QrCodeRef.current;
-      if (existing) {
-        Promise.resolve()
-          .then(() => existing.stop())
-          .catch(() => {})
-          .finally(() => {
-            existing.clear().catch(() => {});
-            setIsCameraActive(false);
-          });
+    const stopCamera = () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      setIsCameraActive(false);
+    };
+
+    if (viewMode !== "organizer" || orgTab !== "scanner") {
+      stopCamera();
       return;
     }
 
-    let isCancelled = false;
+    let isActive = true;
     let lastCode = "";
-    let lastTime = 0;
+    let lastScanAt = 0;
 
     setCameraError("");
     setIsCameraActive(false);
 
-    const html5QrCode = new Html5Qrcode("pdmu-qr-reader-live", {
-      verbose: false,
-    });
-    html5QrCodeRef.current = html5QrCode;
+    const scanFrame = () => {
+      if (!isActive) return;
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
 
-    const config = {
-      fps: 12,
-      qrbox: { width: 220, height: 220 },
-      disableFlip: false,
+      if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+
+        if (width > 0 && height > 0) {
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, width, height);
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const code = jsQR(
+              imageData.data,
+              imageData.width,
+              imageData.height,
+              { inversionAttempts: "attemptBoth" }
+            );
+
+            if (code && code.data) {
+              const decoded = String(code.data).trim();
+              const now = Date.now();
+              if (decoded && !(decoded === lastCode && now - lastScanAt < 2200)) {
+                lastCode = decoded;
+                lastScanAt = now;
+                handleOrganizerScan(decoded);
+              }
+            }
+          }
+        }
+      }
+
+      rafRef.current = requestAnimationFrame(scanFrame);
     };
 
-    const onDecode = (decodedText) => {
-      if (isCancelled) return;
-      const clean = String(decodedText || "").trim();
-      if (!clean) return;
-      const now = Date.now();
-      if (clean === lastCode && now - lastTime < 1800) {
+    const startCamera = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (isActive) {
+          setCameraError(
+            "Wala mosuporta og camera ang browser o dili HTTPS ang connection."
+          );
+        }
         return;
       }
-      lastCode = clean;
-      lastTime = now;
-      handleOrganizerScan(clean);
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (!isActive) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        setIsCameraActive(true);
+        rafRef.current = requestAnimationFrame(scanFrame);
+      } catch (err) {
+        if (isActive) {
+          setIsCameraActive(false);
+          setCameraError(
+            err?.message ||
+              "Dili ma-open ang camera. I-allow ang Camera permission sa browser."
+          );
+        }
+      }
     };
 
-    html5QrCode
-      .start({ facingMode: "environment" }, config, onDecode, () => {})
-      .then(() => {
-        if (!isCancelled) {
-          setIsCameraActive(true);
-          setCameraError("");
-        }
-      })
-      .catch(() => {
-        if (isCancelled) return;
-        html5QrCode
-          .start({ facingMode: "user" }, config, onDecode, () => {})
-          .then(() => {
-            if (!isCancelled) {
-              setIsCameraActive(true);
-              setCameraError("");
-            }
-          })
-          .catch((err) => {
-            if (!isCancelled) {
-              setIsCameraActive(false);
-              setCameraError(
-                err?.message ||
-                  "Dili ma-start ang camera. I-check ang browser camera permission."
-              );
-            }
-          });
-      });
+    startCamera();
 
     return () => {
-      isCancelled = true;
-      Promise.resolve()
-        .then(() => html5QrCode.stop())
-        .catch(() => {})
-        .finally(() => {
-          html5QrCode.clear().catch(() => {});
-        });
+      isActive = false;
+      stopCamera();
     };
   }, [viewMode, orgTab]);
 
@@ -750,10 +776,10 @@ export default function App() {
                   <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
                     <QRCodeSVG
                       value={participantProfile.id}
-                      size={144}
+                      size={148}
                       bgColor="#FFFFFF"
                       fgColor="#071B3A"
-                      level="H"
+                      level="M"
                     />
                     <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
                       {participantProfile.id}
@@ -973,7 +999,14 @@ export default function App() {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center">
                   <div className="w-full max-w-md mb-4 overflow-hidden rounded-2xl border-4 border-[#071B3A] bg-black shadow-lg relative min-h-[280px] flex items-center justify-center">
-                    <div id="pdmu-qr-reader-live" className="w-full h-full" />
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      className="w-full h-72 object-cover"
+                    />
+                    <canvas ref={canvasRef} className="hidden" />
+                    <div className="pointer-events-none absolute inset-6 border-2 border-[#FACC15]/80 rounded-xl" />
                     {!isCameraActive && (
                       <div className="absolute inset-0 bg-[#071B3A]/95 text-white flex flex-col items-center justify-center p-4 text-center">
                         <Camera className="w-12 h-12 text-[#FACC15] mb-2 animate-bounce" />
@@ -993,7 +1026,8 @@ export default function App() {
                     <span className="font-extrabold text-[#071B3A]">
                       {currentSlotObj.code} — {currentSlotObj.label}
                     </span>
-                    . Itutok lang ang QR code—mo-log dayon matik.
+                    . Itutok lang ang QR code sa camera—mo-detect dayon ug mo-log
+                    matik.
                   </div>
 
                   <div className="w-full max-w-xl pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2">
