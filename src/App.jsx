@@ -28,7 +28,6 @@ import {
   ClipboardList,
   Plus,
   ExternalLink,
-  Settings,
 } from "lucide-react";
 
 const SHEET_API_URL =
@@ -41,9 +40,6 @@ const ORGANIZER_PASSWORD = "PDMU-ORG-2026";
 // Logo path sa public/ folder (i-save ang LOGO ICON.png sa public/LOGO ICON.png)
 const LOGO_ICON_SRC = `${import.meta.env.BASE_URL || "/"}LOGO ICON.png`;
 
-// Default SMS Webhook URL (pwede pud i-configure diretso sa Organizer Desk > SMS & Reminders)
-const DEFAULT_SMS_WEBHOOK_URL = "";
-
 const STORAGE_KEYS = {
   ROSTER: "pdmu_caraga_roster_v1",
   SLOTS: "pdmu_caraga_slot_schedules_v1",
@@ -52,7 +48,6 @@ const STORAGE_KEYS = {
   PRE_TEST: "pdmu_caraga_pre_test_v1",
   POST_EVAL: "pdmu_caraga_post_eval_v1",
   SMS_LOGS: "pdmu_caraga_sms_logs_v1",
-  SMS_WEBHOOK: "pdmu_caraga_sms_webhook_v1",
   SESSION_USER_ID: "pdmu_caraga_session_user_id_v1",
   SESSION_ORG_AUTH: "pdmu_caraga_session_org_auth_v1",
 };
@@ -302,7 +297,7 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState("");
 
-  // Additional Features State (Resources, Pre-Test, Post-Evaluation, SMS Reminders, Participant Account)
+  // Additional Features State (Resources, Pre-Test, Post-Evaluation, Reminder Log, Participant Account)
   const [resources, setResources] = useState(() =>
     loadJsonStorage(STORAGE_KEYS.RESOURCES, INITIAL_RESOURCES)
   );
@@ -315,18 +310,6 @@ export default function App() {
   const [smsLogs, setSmsLogs] = useState(() =>
     loadJsonStorage(STORAGE_KEYS.SMS_LOGS, [])
   );
-  const [smsWebhookUrl, setSmsWebhookUrl] = useState(() => {
-    try {
-      return (
-        localStorage.getItem(STORAGE_KEYS.SMS_WEBHOOK) ||
-        DEFAULT_SMS_WEBHOOK_URL
-      );
-    } catch {
-      return DEFAULT_SMS_WEBHOOK_URL;
-    }
-  });
-  const [showSmsConfig, setShowSmsConfig] = useState(false);
-  const [smsConfigSaved, setSmsConfigSaved] = useState(false);
 
   // Participant Account & Login State
   const [loggedInUserId, setLoggedInUserId] = useState(() => {
@@ -339,7 +322,7 @@ export default function App() {
   const [loginIdInput, setLoginIdInput] = useState("");
   const [loginPasswordInput, setLoginPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
-  const [authScreenMode, setAuthScreenMode] = useState("login"); // "login" | "register"
+  const [authScreenMode, setAuthScreenMode] = useState("login");
 
   // Resource Upload Form State
   const [resForm, setResForm] = useState({
@@ -365,12 +348,12 @@ export default function App() {
   });
   const [postNotice, setPostNotice] = useState("");
 
-  // Organizer SMS / Reminder State
-  const [smsTargetMode, setSmsTargetMode] = useState("all"); // "all" | "single"
+  // Organizer Reminder State
+  const [smsTargetMode, setSmsTargetMode] = useState("all");
   const [smsRecipientId, setSmsRecipientId] = useState(
     () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
   );
-  const [smsTemplateType, setSmsTemplateType] = useState("pm_session"); // "morning_session" | "pm_session" | "credentials_reminder" | "custom"
+  const [smsTemplateType, setSmsTemplateType] = useState("pm_session");
   const [smsCustomText, setSmsCustomText] = useState(
     "Reminder: Mag-ready na para sa sunod nga activity. I-open ang attendance portal gamit ang imong ID ug password."
   );
@@ -441,14 +424,6 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [smsLogs]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.SMS_WEBHOOK, smsWebhookUrl.trim());
-    } catch {
-      // Ignore storage errors
-    }
-  }, [smsWebhookUrl]);
 
   useEffect(() => {
     try {
@@ -671,7 +646,6 @@ export default function App() {
   );
   const [nameTopPct, setNameTopPct] = useState(46);
 
-  // Participant sub-tabs once logged in: "profile" | "logs" | "materials" | "tests"
   const [participantTab, setParticipantTab] = useState("profile");
 
   const [regForm, setRegForm] = useState({
@@ -1068,18 +1042,6 @@ export default function App() {
     setLoggedInUserId(newId);
     setParticipantTab("profile");
     setNewlyRegistered(created);
-    setSmsLogs((prev) => [
-      {
-        id: `SMS-${Date.now()}`,
-        to: created.phone,
-        recipientName: created.name,
-        type: "Welcome & Account Credentials",
-        message: `DILG PDMU Caraga: Registered ka na! Account ID: ${created.id} | Password: ${created.password}. Gamita kini sa pag-login sa attendance web app.`,
-        sentAt: new Date().toLocaleString(),
-        gatewayStatus: "Logged (No Webhook)",
-      },
-      ...prev,
-    ]);
     setRegForm({
       name: "",
       province: "Agusan del Norte",
@@ -1185,7 +1147,7 @@ export default function App() {
     postToSheet({ action: "submit_post_eval", postEval: record });
   };
 
-  const buildSmsMessageForPerson = (person) => {
+  const buildReminderMessageForPerson = (person) => {
     if (smsTemplateType === "morning_session") {
       return `DILG PDMU Caraga: Mag-start na ang Morning Session (${slotSchedules["08:00"]}). Palihug i-andam ang imong QR Pass para sa attendance check-in.`;
     }
@@ -1198,20 +1160,7 @@ export default function App() {
     return `${smsCustomText} (ID: ${person.id} | Pass: ${person.password})`;
   };
 
-  const handleSaveSmsWebhook = (e) => {
-    e.preventDefault();
-    const cleanUrl = smsWebhookUrl.trim();
-    setSmsWebhookUrl(cleanUrl);
-    try {
-      localStorage.setItem(STORAGE_KEYS.SMS_WEBHOOK, cleanUrl);
-    } catch {
-      // Ignore storage errors
-    }
-    setSmsConfigSaved(true);
-    setTimeout(() => setSmsConfigSaved(false), 2500);
-  };
-
-  const handleSendSmsReminders = async (e) => {
+  const handleCreateReminders = (e) => {
     e.preventDefault();
     const targets =
       smsTargetMode === "single"
@@ -1221,56 +1170,27 @@ export default function App() {
     if (targets.length === 0) return;
 
     const timestamp = new Date().toLocaleString();
-    const activeWebhook = smsWebhookUrl.trim();
-    let gatewayStatusLabel = "Local Log Only (No Webhook URL set)";
-
-    if (activeWebhook) {
-      try {
-        const res = await fetch(activeWebhook, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "send_sms",
-            messages: targets.map((person) => ({
-              to: person.phone,
-              recipientName: person.name,
-              participantId: person.id,
-              message: buildSmsMessageForPerson(person),
-              sentAt: timestamp,
-            })),
-          }),
-        });
-        gatewayStatusLabel = res.ok
-          ? "Sent to SMS Webhook"
-          : `Webhook HTTP ${res.status}`;
-      } catch {
-        gatewayStatusLabel = "Webhook Request Failed (Check CORS/URL)";
-      }
-    }
-
     const createdLogs = targets.map((person) => ({
-      id: `SMS-${Date.now()}-${person.id}`,
+      id: `REM-${Date.now()}-${person.id}`,
       to: person.phone || "No phone registered",
       recipientName: person.name,
       participantId: person.id,
       type:
         smsTemplateType === "morning_session"
-          ? "Morning Session Alert"
+          ? "Morning Session Reminder"
           : smsTemplateType === "pm_session"
-          ? "PM Session Alert"
+          ? "PM Session Reminder"
           : smsTemplateType === "credentials_reminder"
           ? "Account & Password Reminder"
-          : "Custom Activity Alert",
-      message: buildSmsMessageForPerson(person),
+          : "Custom Reminder",
+      message: buildReminderMessageForPerson(person),
       sentAt: timestamp,
-      gatewayStatus: gatewayStatusLabel,
     }));
 
     setSmsLogs((prev) => [...createdLogs, ...prev]);
     setSmsStatusMsg(
-      `Na-process na ang text reminder para sa ${targets.length} ka participant(s) (${gatewayStatusLabel}).`
+      `Na-prepare na ang reminder log para sa ${targets.length} ka participant(s).`
     );
-    postToSheet({ action: "send_sms", messages: createdLogs });
   };
 
   const filteredRoster = roster.filter((p) => {
@@ -1513,9 +1433,8 @@ export default function App() {
                         Participant Registration
                       </h2>
                       <p className="text-xs text-slate-600 mt-0.5">
-                        Punan ang imong detalye apil ang Phone Number para
-                        makadawat og Account ID, Password, ug session
-                        reminders.
+                        Punan ang imong detalye apil ang Phone Number aron
+                        makakuha og Account ID, Password, ug QR pass.
                       </p>
                     </div>
 
@@ -1538,7 +1457,7 @@ export default function App() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Phone Number (for SMS Reminders) *
+                          Phone Number *
                         </label>
                         <input
                           type="tel"
@@ -2336,8 +2255,8 @@ export default function App() {
                   Organizer Control Desk
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Direct Live Scan Mode, Roster, Time Slots, SMS Reminders,
-                  Pre/Post Results, ug Certificate Designer.
+                  Direct Live Scan Mode, Roster, Time Slots, Reminders, Pre/Post
+                  Results, ug Certificate Designer.
                 </p>
               </div>
 
@@ -2394,7 +2313,7 @@ export default function App() {
                   }`}
                 >
                   <MessageSquare className="w-4 h-4 text-amber-500" />
-                  SMS &amp; Reminders
+                  Reminders
                 </button>
 
                 <button
@@ -2824,202 +2743,147 @@ export default function App() {
             )}
 
             {orgTab === "sms" && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                  <form
-                    onSubmit={handleSendSmsReminders}
-                    className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h2 className="text-base font-extrabold text-[#071B3A]">
-                          Send Text / SMS Notifications &amp; Reminders
-                        </h2>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          Magpadala og session alert (Morning / PM) o quick
-                          reminder sa ilang Account ID &amp; Password.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowSmsConfig((prev) => !prev)}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer shrink-0"
-                        title="Configure SMS Gateway Webhook"
-                      >
-                        <Settings className="w-3.5 h-3.5" />
-                        Webhook
-                      </button>
-                    </div>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                <form
+                  onSubmit={handleCreateReminders}
+                  className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4"
+                >
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#071B3A]">
+                      Quick Reminders &amp; Message Drafts
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Mag-andam og reminder message para sa session o Account
+                      ID &amp; Password (walay automatic SMS dispatch).
+                    </p>
+                  </div>
 
-                    {showSmsConfig && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
-                        <label className="block text-[11px] font-extrabold text-[#071B3A]">
-                          SMS Gateway Webhook URL (Apps Script / API)
-                        </label>
-                        <input
-                          type="url"
-                          value={smsWebhookUrl}
-                          onChange={(e) => setSmsWebhookUrl(e.target.value)}
-                          placeholder="https://script.google.com/macros/s/.../exec"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={handleSaveSmsWebhook}
-                            className="text-xs font-bold bg-[#071B3A] text-white px-3 py-1 rounded-lg cursor-pointer"
-                          >
-                            Save Webhook
-                          </button>
-                          {smsConfigSaved && (
-                            <span className="text-[11px] font-bold text-emerald-700">
-                              Saved!
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Recipients
+                    </label>
+                    <select
+                      value={smsTargetMode}
+                      onChange={(e) => setSmsTargetMode(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="all">
+                        All Registered Participants ({roster.length})
+                      </option>
+                      <option value="single">Single Participant</option>
+                    </select>
+                  </div>
+
+                  {smsTargetMode === "single" && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Select Participant
+                      </label>
+                      <select
+                        value={smsRecipientId}
+                        onChange={(e) => setSmsRecipientId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        {roster.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.phone || "No phone"})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Reminder Type
+                    </label>
+                    <select
+                      value={smsTemplateType}
+                      onChange={(e) => setSmsTemplateType(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="morning_session">
+                        Morning Session Starting Reminder
+                      </option>
+                      <option value="pm_session">
+                        PM Session Starting Reminder
+                      </option>
+                      <option value="credentials_reminder">
+                        Quick Reminder: Account ID &amp; Password
+                      </option>
+                      <option value="custom">Custom Message</option>
+                    </select>
+                  </div>
+
+                  {smsTemplateType === "custom" && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Custom Reminder Message
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={smsCustomText}
+                        onChange={(e) => setSmsCustomText(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {smsStatusMsg && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                      {smsStatusMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-2 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 text-[#FACC15]" />
+                    Create Reminder Log
+                  </button>
+                </form>
+
+                <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                  <h2 className="text-base font-extrabold text-[#071B3A]">
+                    Reminder Log ({smsLogs.length})
+                  </h2>
+
+                  {smsLogs.length === 0 ? (
+                    <div className="text-sm text-slate-400 py-10 text-center">
+                      Wala pay reminder log karon.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                      {smsLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/70 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-extrabold text-[#071B3A]">
+                              {log.recipientName} • {log.to}
+                            </div>
+                            <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
+                              {log.type} • {log.sentAt}
                             </span>
+                          </div>
+                          <p className="text-xs text-slate-700">{log.message}</p>
+                          {log.to && log.to.startsWith("09") && (
+                            <a
+                              href={`sms:${log.to}?body=${encodeURIComponent(
+                                log.message
+                              )}`}
+                              className="inline-block text-[11px] font-bold text-[#071B3A] underline pt-0.5"
+                            >
+                              Open in Phone SMS App ({log.to})
+                            </a>
                           )}
                         </div>
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Recipients
-                      </label>
-                      <select
-                        value={smsTargetMode}
-                        onChange={(e) => setSmsTargetMode(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                      >
-                        <option value="all">
-                          All Registered Participants ({roster.length})
-                        </option>
-                        <option value="single">Single Participant</option>
-                      </select>
+                      ))}
                     </div>
-
-                    {smsTargetMode === "single" && (
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Select Participant
-                        </label>
-                        <select
-                          value={smsRecipientId}
-                          onChange={(e) => setSmsRecipientId(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                        >
-                          {roster.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.phone || "No phone"})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Notification Type
-                      </label>
-                      <select
-                        value={smsTemplateType}
-                        onChange={(e) => setSmsTemplateType(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                      >
-                        <option value="morning_session">
-                          Morning Session Starting Reminder
-                        </option>
-                        <option value="pm_session">
-                          PM Session Starting Reminder
-                        </option>
-                        <option value="credentials_reminder">
-                          Quick Reminder: Account ID &amp; Password
-                        </option>
-                        <option value="custom">Custom Message</option>
-                      </select>
-                    </div>
-
-                    {smsTemplateType === "custom" && (
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Custom Text Message
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={smsCustomText}
-                          onChange={(e) => setSmsCustomText(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                        />
-                      </div>
-                    )}
-
-                    {smsStatusMsg && (
-                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
-                        {smsStatusMsg}
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      className="w-full inline-flex items-center justify-center gap-2 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
-                    >
-                      <Send className="w-4 h-4 text-[#FACC15]" />
-                      Dispatch SMS / Reminder
-                    </button>
-                  </form>
-
-                  <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-base font-extrabold text-[#071B3A]">
-                        Dispatched SMS &amp; Quick Reminder Log ({smsLogs.length})
-                      </h2>
-                      <span className="text-[11px] font-semibold text-slate-500">
-                        Webhook:{" "}
-                        {smsWebhookUrl.trim() ? "Configured" : "Not set (Local + sms: link)"}
-                      </span>
-                    </div>
-
-                    {smsLogs.length === 0 ? (
-                      <div className="text-sm text-slate-400 py-10 text-center">
-                        Wala pay na-dispatch nga text reminder karon.
-                      </div>
-                    ) : (
-                      <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
-                        {smsLogs.map((log) => (
-                          <div
-                            key={log.id}
-                            className="rounded-xl border border-slate-200 p-3.5 bg-slate-50/70 space-y-1.5"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="text-xs font-extrabold text-[#071B3A]">
-                                {log.recipientName} • {log.to}
-                              </div>
-                              <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
-                                {log.type} • {log.sentAt}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-700">
-                              {log.message}
-                            </p>
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                              <span className="text-[11px] text-slate-500 font-medium">
-                                Status: {log.gatewayStatus || "Logged"}
-                              </span>
-                              {log.to && log.to.startsWith("09") && (
-                                <a
-                                  href={`sms:${log.to}?body=${encodeURIComponent(
-                                    log.message
-                                  )}`}
-                                  className="inline-block text-[11px] font-bold text-[#071B3A] underline"
-                                >
-                                  Open in Phone SMS App ({log.to})
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                </div>
+                  )}
+                </section>
               </div>
             )}
 
