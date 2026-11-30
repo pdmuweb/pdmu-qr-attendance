@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import jsQR from "jsqr";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -19,7 +19,11 @@ import {
   ClipboardCheck,
   Camera,
   RotateCcw,
+  RefreshCw,
 } from "lucide-react";
+
+const SHEET_API_URL =
+  "https://script.google.com/macros/s/AKfycbyNLaONTXoXjvSJdT0pOpR9p2XPuu72sjujxDS4xadyLhv4txSmDyPmF74RjlL0lOIU/exec";
 
 const STORAGE_KEYS = {
   ROSTER: "pdmu_caraga_roster_v1",
@@ -118,7 +122,7 @@ function loadSavedMinSlots() {
 export default function App() {
   const [viewMode, setViewMode] = useState("participant");
 
-  // Organizer States (persisted in localStorage)
+  // Organizer States
   const [orgTab, setOrgTab] = useState("scanner");
   const [activeSlot, setActiveSlot] = useState("08:00");
   const [roster, setRoster] = useState(loadSavedRoster);
@@ -129,6 +133,8 @@ export default function App() {
   const [minSlotsRequired, setMinSlotsRequired] = useState(loadSavedMinSlots);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState("");
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState("");
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -158,7 +164,6 @@ export default function App() {
     }
   }, [minSlotsRequired]);
 
-  // Time Slots State
   const [slotSchedules, setSlotSchedules] = useState(loadSavedSlots);
   const [slotSavedNotice, setSlotSavedNotice] = useState(false);
 
@@ -170,7 +175,67 @@ export default function App() {
     }
   }, [slotSchedules]);
 
-  // Organizer Certificate Designer States
+  const fetchRosterFromSheet = useCallback(async (seedIfEmpty = false) => {
+    if (!SHEET_API_URL) {
+      setSyncStatus("Local mode (walay Sheet URL)");
+      return;
+    }
+    setIsSyncing(true);
+    try {
+      const res = await fetch(SHEET_API_URL, { method: "GET" });
+      const data = await res.json();
+      if (data && data.ok) {
+        if (Array.isArray(data.roster) && data.roster.length > 0) {
+          setRoster(data.roster);
+          setSyncStatus("Synced sa Google Sheets");
+        } else if (seedIfEmpty) {
+          const seedRes = await fetch(SHEET_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              action: "sync_initial",
+              roster: INITIAL_ROSTER,
+            }),
+          });
+          const seedData = await seedRes.json();
+          if (seedData && seedData.ok && Array.isArray(seedData.roster)) {
+            setRoster(seedData.roster);
+          }
+          setSyncStatus("Na-initialize sa Google Sheets");
+        }
+      }
+    } catch {
+      setSyncStatus("Offline / Dili ma-reach ang Sheet");
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  const postToSheet = useCallback(async (payload) => {
+    if (!SHEET_API_URL) return;
+    setIsSyncing(true);
+    try {
+      const res = await fetch(SHEET_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.roster)) {
+        setRoster(data.roster);
+        setSyncStatus("Na-save sa Google Sheets");
+      }
+    } catch {
+      setSyncStatus("Na-save locally (i-retry sync)");
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRosterFromSheet(true);
+  }, [fetchRosterFromSheet]);
+
   const [selectedCertParticipantId, setSelectedCertParticipantId] = useState(
     () => loadSavedRoster()[0]?.id || INITIAL_ROSTER[0].id
   );
@@ -186,7 +251,6 @@ export default function App() {
   );
   const [nameTopPct, setNameTopPct] = useState(46);
 
-  // Participant States
   const [participantTab, setParticipantTab] = useState("status");
   const [lookupQuery, setLookupQuery] = useState("");
   const [checkedParticipantId, setCheckedParticipantId] = useState(
@@ -255,9 +319,9 @@ export default function App() {
       }),
     });
     setScanInput("");
+    postToSheet({ action: "scan", id: found.id, slot: slotId });
   };
 
-  // Live Camera Stream + Continuous jsQR Frame Decoder
   useEffect(() => {
     const stopCamera = () => {
       if (rafRef.current) {
@@ -378,6 +442,7 @@ export default function App() {
           : p
       )
     );
+    postToSheet({ action: "toggle", id: participantId, slot: slotId });
   };
 
   const handleResetDemoData = () => {
@@ -450,7 +515,7 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const handleParticipantLookup = (e) => {
+  const handleParticipantLookup = async (e) => {
     e.preventDefault();
     const q = lookupQuery.trim().toLowerCase();
     if (!q) {
@@ -458,7 +523,8 @@ export default function App() {
       return;
     }
 
-    const match = roster.find(
+    await fetchRosterFromSheet(false);
+    const match = rosterRef.current.find(
       (p) => p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
     );
 
@@ -473,11 +539,12 @@ export default function App() {
     setCheckedParticipantId(match.id);
   };
 
-  const handleParticipantRegister = (e) => {
+  const handleParticipantRegister = async (e) => {
     e.preventDefault();
     if (!regForm.name.trim() || !regForm.office.trim()) return;
 
-    const existingNums = roster
+    await fetchRosterFromSheet(false);
+    const existingNums = rosterRef.current
       .map((p) => {
         const m = String(p.id).match(/(\d+)$/);
         return m ? Number(m[1]) : 1000;
@@ -504,6 +571,7 @@ export default function App() {
       office: "",
       designation: "",
     });
+    await postToSheet({ action: "register", participant: created });
   };
 
   const filteredRoster = roster.filter((p) => {
@@ -547,35 +615,52 @@ export default function App() {
               </div>
               <p className="text-xs text-slate-300">
                 Event Attendance &amp; Activity Portal
+                {syncStatus ? ` • ${syncStatus}` : ""}
               </p>
             </div>
           </div>
 
-          <div className="bg-[#0D2752] p-1 rounded-xl border border-white/10 flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setViewMode("participant")}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
-                viewMode === "participant"
-                  ? "bg-[#FACC15] text-[#071B3A] shadow"
-                  : "text-slate-200 hover:bg-white/10"
-              }`}
+              onClick={() => fetchRosterFromSheet(false)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#0D2752] hover:bg-white/15 text-slate-200 border border-white/10 transition cursor-pointer"
+              title="Refresh data from Google Sheets"
             >
-              <UserCheck className="w-4 h-4" />
-              Participant View
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#FACC15] ${
+                  isSyncing ? "animate-spin" : ""
+                }`}
+              />
+              Sync
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("organizer")}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
-                viewMode === "organizer"
-                  ? "bg-[#FACC15] text-[#071B3A] shadow"
-                  : "text-slate-200 hover:bg-white/10"
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4" />
-              Organizer Desk
-            </button>
+
+            <div className="bg-[#0D2752] p-1 rounded-xl border border-white/10 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("participant")}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  viewMode === "participant"
+                    ? "bg-[#FACC15] text-[#071B3A] shadow"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <UserCheck className="w-4 h-4" />
+                Participant View
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("organizer")}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  viewMode === "organizer"
+                    ? "bg-[#FACC15] text-[#071B3A] shadow"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Organizer Desk
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -1009,7 +1094,10 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setOrgTab("roster")}
+                  onClick={() => {
+                    setOrgTab("roster");
+                    fetchRosterFromSheet(false);
+                  }}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                     orgTab === "roster"
                       ? "bg-[#071B3A] text-white"
@@ -1050,7 +1138,7 @@ export default function App() {
                   type="button"
                   onClick={handleResetDemoData}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer"
-                  title="Reset roster to initial demo participants"
+                  title="Reset local demo data"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Reset
