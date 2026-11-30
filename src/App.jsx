@@ -85,12 +85,32 @@ function getLoggedCount(logs) {
   return TIME_SLOTS.filter((s) => !!logs?.[s.id]).length;
 }
 
+function normalizeRosterList(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((p) => p && p.id && p.name)
+    .map((p) => ({
+      id: String(p.id),
+      name: String(p.name),
+      province: String(p.province || "Agusan del Norte"),
+      office: String(p.office || ""),
+      designation: String(p.designation || "LGU / PDMU Participant"),
+      logs: {
+        "08:00": Boolean(p.logs?.["08:00"]),
+        "12:00": Boolean(p.logs?.["12:00"]),
+        "13:00": Boolean(p.logs?.["13:00"]),
+        "17:00": Boolean(p.logs?.["17:00"]),
+      },
+    }));
+}
+
 function loadSavedRoster() {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.ROSTER);
     if (!raw) return INITIAL_ROSTER;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ROSTER;
+    const normalized = normalizeRosterList(parsed);
+    return normalized.length > 0 ? normalized : INITIAL_ROSTER;
   } catch {
     return INITIAL_ROSTER;
   }
@@ -121,8 +141,7 @@ function loadSavedMinSlots() {
 
 function playScanBeep() {
   try {
-    const AudioCtx =
-      window.AudioContext || window.webkitAudioContext;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -165,6 +184,20 @@ export default function App() {
   const rosterRef = useRef(roster);
   const activeSlotRef = useRef(activeSlot);
   const flashTimerRef = useRef(null);
+  const inFlightPostsRef = useRef(0);
+  const lastLocalUpdateAtRef = useRef(0);
+
+  const commitRosterImmediate = useCallback((nextList) => {
+    const normalized = normalizeRosterList(nextList);
+    rosterRef.current = normalized;
+    setRoster(normalized);
+    try {
+      localStorage.setItem(STORAGE_KEYS.ROSTER, JSON.stringify(normalized));
+    } catch {
+      // Ignore storage quota errors
+    }
+    return normalized;
+  }, []);
 
   useEffect(() => {
     rosterRef.current = roster;
@@ -204,16 +237,39 @@ export default function App() {
         if (!silent) setSyncStatus("Local mode (walay Sheet URL)");
         return;
       }
+
+      // Ayaw i-overwrite ang bag-ong scan/register samtang may nag-save pa nga POST
+      // o sulod sa 1.5s human sa local action
+      if (
+        silent &&
+        (inFlightPostsRef.current > 0 ||
+          Date.now() - lastLocalUpdateAtRef.current < 1500)
+      ) {
+        return;
+      }
+
       if (!silent) setIsSyncing(true);
       try {
-        const res = await fetch(SHEET_API_URL, {
-          method: "GET",
-          cache: "no-store",
-        });
+        const res = await fetch(
+          `${SHEET_API_URL}${SHEET_API_URL.includes("?") ? "&" : "?"}_t=${Date.now()}`,
+          {
+            method: "GET",
+            cache: "no-store",
+          }
+        );
         const data = await res.json();
+        if (
+          silent &&
+          (inFlightPostsRef.current > 0 ||
+            Date.now() - lastLocalUpdateAtRef.current < 1500)
+        ) {
+          return;
+        }
+
         if (data && data.ok) {
-          if (Array.isArray(data.roster) && data.roster.length > 0) {
-            setRoster(data.roster);
+          const remoteRoster = normalizeRosterList(data.roster);
+          if (remoteRoster.length > 0) {
+            commitRosterImmediate(remoteRoster);
             setSyncStatus("Real-time synced sa Google Sheets");
           } else if (seedIfEmpty) {
             const seedRes = await fetch(SHEET_API_URL, {
@@ -225,8 +281,9 @@ export default function App() {
               }),
             });
             const seedData = await seedRes.json();
-            if (seedData && seedData.ok && Array.isArray(seedData.roster)) {
-              setRoster(seedData.roster);
+            const seeded = normalizeRosterList(seedData?.roster);
+            if (seeded.length > 0) {
+              commitRosterImmediate(seeded);
             }
             setSyncStatus("Na-initialize sa Google Sheets");
           }
@@ -237,37 +294,61 @@ export default function App() {
         if (!silent) setIsSyncing(false);
       }
     },
-    []
+    [commitRosterImmediate]
   );
 
-  const postToSheet = useCallback(async (payload) => {
-    if (!SHEET_API_URL) return;
-    setIsSyncing(true);
-    try {
-      const res = await fetch(SHEET_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (data && data.ok && Array.isArray(data.roster)) {
-        setRoster(data.roster);
-        setSyncStatus("Na-save sa Google Sheets");
+  const postToSheet = useCallback(
+    async (payload) => {
+      if (!SHEET_API_URL) return;
+      inFlightPostsRef.current += 1;
+      lastLocalUpdateAtRef.current = Date.now();
+      setIsSyncing(true);
+      try {
+        const res = await fetch(SHEET_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.roster)) {
+          const serverRoster = normalizeRosterList(data.roster);
+          if (serverRoster.length > 0) {
+            commitRosterImmediate(serverRoster);
+          }
+          setSyncStatus("Na-save sa Google Sheets");
+        }
+      } catch {
+        setSyncStatus("Na-save locally (i-retry sync)");
+      } finally {
+        inFlightPostsRef.current = Math.max(0, inFlightPostsRef.current - 1);
+        setIsSyncing(false);
       }
-    } catch {
-      setSyncStatus("Na-save locally (i-retry sync)");
-    } finally {
-      setIsSyncing(false);
-    }
-  }, []);
+    },
+    [commitRosterImmediate]
+  );
 
   useEffect(() => {
     fetchRosterFromSheet(true, false);
+
     if (!SHEET_API_URL) return;
     const interval = setInterval(() => {
       fetchRosterFromSheet(false, true);
-    }, 4000);
-    return () => clearInterval(interval);
+    }, 2500);
+
+    const handleWakeOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchRosterFromSheet(false, true);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleWakeOrFocus);
+    window.addEventListener("focus", handleWakeOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleWakeOrFocus);
+      window.removeEventListener("focus", handleWakeOrFocus);
+    };
   }, [fetchRosterFromSheet]);
 
   const [selectedCertParticipantId, setSelectedCertParticipantId] = useState(
@@ -354,16 +435,19 @@ export default function App() {
       return;
     }
 
+    lastLocalUpdateAtRef.current = Date.now();
     const updatedPerson = {
       ...found,
       logs: { ...found.logs, [slotId]: true },
     };
+    const nextRoster = currentRoster.map((p) =>
+      p.id === found.id ? updatedPerson : p
+    );
+    commitRosterImmediate(nextRoster);
+
     const nextCount = getLoggedCount(updatedPerson.logs);
     const slotLabel = `${slotInfo.code} — ${slotInfo.label}`;
 
-    setRoster((prev) =>
-      prev.map((p) => (p.id === found.id ? updatedPerson : p))
-    );
     setCheckedParticipantId(found.id);
     setSelectedCertParticipantId(found.id);
     triggerGreenScanFlash(updatedPerson, slotLabel, nextCount);
@@ -493,21 +577,22 @@ export default function App() {
   }, [viewMode, orgTab]);
 
   const handleToggleSlot = (participantId, slotId) => {
-    setRoster((prev) =>
-      prev.map((p) =>
-        p.id === participantId
-          ? { ...p, logs: { ...p.logs, [slotId]: !p.logs[slotId] } }
-          : p
-      )
+    lastLocalUpdateAtRef.current = Date.now();
+    const nextRoster = rosterRef.current.map((p) =>
+      p.id === participantId
+        ? { ...p, logs: { ...p.logs, [slotId]: !p.logs[slotId] } }
+        : p
     );
+    commitRosterImmediate(nextRoster);
     postToSheet({ action: "toggle", id: participantId, slot: slotId });
   };
 
   const handleResetDemoData = () => {
+    lastLocalUpdateAtRef.current = Date.now();
     localStorage.removeItem(STORAGE_KEYS.ROSTER);
     localStorage.removeItem(STORAGE_KEYS.SLOTS);
     localStorage.removeItem(STORAGE_KEYS.MIN_SLOTS);
-    setRoster(INITIAL_ROSTER);
+    commitRosterImmediate(INITIAL_ROSTER);
     setSlotSchedules(INITIAL_SLOT_SCHEDULES);
     setMinSlotsRequired(2);
     setCheckedParticipantId(INITIAL_ROSTER[0].id);
@@ -574,7 +659,7 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  const handleParticipantLookup = async (e) => {
+  const handleParticipantLookup = (e) => {
     e.preventDefault();
     const q = lookupQuery.trim().toLowerCase();
     if (!q) {
@@ -582,7 +667,6 @@ export default function App() {
       return;
     }
 
-    await fetchRosterFromSheet(false, true);
     const match = rosterRef.current.find(
       (p) => p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
     );
@@ -596,13 +680,14 @@ export default function App() {
 
     setLookupError("");
     setCheckedParticipantId(match.id);
+    fetchRosterFromSheet(false, true);
   };
 
-  const handleParticipantRegister = async (e) => {
+  const handleParticipantRegister = (e) => {
     e.preventDefault();
     if (!regForm.name.trim() || !regForm.office.trim()) return;
 
-    await fetchRosterFromSheet(false, true);
+    lastLocalUpdateAtRef.current = Date.now();
     const existingNums = rosterRef.current
       .map((p) => {
         const m = String(p.id).match(/(\d+)$/);
@@ -621,7 +706,7 @@ export default function App() {
       logs: { "08:00": false, "12:00": false, "13:00": false, "17:00": false },
     };
 
-    setRoster((prev) => [created, ...prev]);
+    commitRosterImmediate([created, ...rosterRef.current]);
     setCheckedParticipantId(newId);
     setNewlyRegistered(created);
     setRegForm({
@@ -630,7 +715,7 @@ export default function App() {
       office: "",
       designation: "",
     });
-    await postToSheet({ action: "register", participant: created });
+    postToSheet({ action: "register", participant: created });
   };
 
   const filteredRoster = roster.filter((p) => {
@@ -697,7 +782,10 @@ export default function App() {
             <div className="bg-[#0D2752] p-1 rounded-xl border border-white/10 flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setViewMode("participant")}
+                onClick={() => {
+                  setViewMode("participant");
+                  fetchRosterFromSheet(false, true);
+                }}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
                   viewMode === "participant"
                     ? "bg-[#FACC15] text-[#071B3A] shadow"
@@ -709,7 +797,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("organizer")}
+                onClick={() => {
+                  setViewMode("organizer");
+                  fetchRosterFromSheet(false, true);
+                }}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
                   viewMode === "organizer"
                     ? "bg-[#FACC15] text-[#071B3A] shadow"
@@ -743,7 +834,10 @@ export default function App() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setParticipantTab("status")}
+                  onClick={() => {
+                    setParticipantTab("status");
+                    fetchRosterFromSheet(false, true);
+                  }}
                   className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                     participantTab === "status"
                       ? "bg-[#071B3A] text-white"
