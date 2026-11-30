@@ -33,6 +33,13 @@ import {
 const SHEET_API_URL =
   "https://script.google.com/macros/s/AKfycbyNLaONTXoXjvSJdT0pOpR9p2XPuu72sjujxDS4xadyLhv4txSmDyPmF74RjlL0lOIU/exec";
 
+// Organizer Login Credentials (mahimo nimo usbon dinhi)
+const ORGANIZER_USERNAME = "organizer";
+const ORGANIZER_PASSWORD = "PDMU-ORG-2026";
+
+// Logo path sa public/ folder (i-save ang LOGO ICON.png sa public/LOGO ICON.png)
+const LOGO_ICON_SRC = `${import.meta.env.BASE_URL || "/"}LOGO ICON.png`;
+
 // Optional SMS Webhook URL (kung may naka-set nga SMS gateway endpoint; kung blangko, mo-record sa SMS log & sms: quick link)
 const SMS_WEBHOOK_URL = "";
 
@@ -45,6 +52,7 @@ const STORAGE_KEYS = {
   POST_EVAL: "pdmu_caraga_post_eval_v1",
   SMS_LOGS: "pdmu_caraga_sms_logs_v1",
   SESSION_USER_ID: "pdmu_caraga_session_user_id_v1",
+  SESSION_ORG_AUTH: "pdmu_caraga_session_org_auth_v1",
 };
 
 const TIME_SLOTS = [
@@ -263,6 +271,19 @@ function playScanBeep() {
 
 export default function App() {
   const [viewMode, setViewMode] = useState("participant");
+  const [logoLoadError, setLogoLoadError] = useState(false);
+
+  // Organizer Authentication State
+  const [isOrganizerLoggedIn, setIsOrganizerLoggedIn] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.SESSION_ORG_AUTH) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [orgUsernameInput, setOrgUsernameInput] = useState("");
+  const [orgPasswordInput, setOrgPasswordInput] = useState("");
+  const [orgLoginError, setOrgLoginError] = useState("");
 
   // Organizer States
   const [orgTab, setOrgTab] = useState("scanner");
@@ -357,6 +378,17 @@ export default function App() {
   const flashTimerRef = useRef(null);
   const inFlightPostsRef = useRef(0);
   const lastLocalUpdateAtRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.SESSION_ORG_AUTH,
+        isOrganizerLoggedIn ? "true" : "false"
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isOrganizerLoggedIn]);
 
   useEffect(() => {
     try {
@@ -490,7 +522,6 @@ export default function App() {
         if (data && data.ok) {
           const remoteRoster = normalizeRosterList(data.roster);
           if (remoteRoster.length > 0) {
-            // Preserve local account credentials (password/phone/email) if sheet columns don't carry them
             const prevById = new Map(
               rosterRef.current.map((item) => [item.id.toLowerCase(), item])
             );
@@ -726,7 +757,7 @@ export default function App() {
       setIsCameraActive(false);
     };
 
-    if (viewMode !== "organizer" || orgTab !== "scanner") {
+    if (viewMode !== "organizer" || !isOrganizerLoggedIn || orgTab !== "scanner") {
       stopCamera();
       return;
     }
@@ -823,7 +854,32 @@ export default function App() {
       isActive = false;
       stopCamera();
     };
-  }, [viewMode, orgTab]);
+  }, [viewMode, isOrganizerLoggedIn, orgTab]);
+
+  const handleOrganizerLogin = (e) => {
+    e.preventDefault();
+    const userTrim = orgUsernameInput.trim().toLowerCase();
+    const passTrim = orgPasswordInput.trim();
+    if (
+      userTrim === ORGANIZER_USERNAME.toLowerCase() &&
+      passTrim === ORGANIZER_PASSWORD
+    ) {
+      setOrgLoginError("");
+      setIsOrganizerLoggedIn(true);
+      setOrgUsernameInput("");
+      setOrgPasswordInput("");
+      fetchRosterFromSheet(false, true);
+    } else {
+      setOrgLoginError(
+        "Sayop ang Organizer Username o Password. Restricted kini sa authorized organizers lamang."
+      );
+    }
+  };
+
+  const handleOrganizerLogout = () => {
+    setIsOrganizerLoggedIn(false);
+    setViewMode("participant");
+  };
 
   const handleToggleSlot = (participantId, slotId) => {
     lastLocalUpdateAtRef.current = Date.now();
@@ -1181,7 +1237,6 @@ export default function App() {
   const activeCertCount = getLoggedCount(activeCertPerson.logs);
   const activeCertEligible = activeCertCount >= minSlotsRequired;
 
-  // Logged-in participant profile (locked to loggedInUserId in Participant View)
   const loggedInUser =
     roster.find((p) => p.id === loggedInUserId) || null;
   const participantLoggedCount = loggedInUser
@@ -1202,9 +1257,18 @@ export default function App() {
       <header className="bg-[#071B3A] text-white border-b-4 border-[#FACC15] print:hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-full bg-[#FACC15] text-[#071B3A] font-extrabold text-xl flex items-center justify-center shadow">
-              P
-            </div>
+            {!logoLoadError ? (
+              <img
+                src={LOGO_ICON_SRC}
+                alt="PDMU Logo"
+                onError={() => setLogoLoadError(true)}
+                className="w-11 h-11 rounded-xl object-cover bg-white/10 p-0.5 shadow shrink-0"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-[#FACC15] text-[#071B3A] font-extrabold text-xl flex items-center justify-center shadow shrink-0">
+                P
+              </div>
+            )}
             <div>
               <div className="flex items-center gap-2.5">
                 <span className="font-extrabold tracking-wide text-base sm:text-lg text-white">
@@ -1516,7 +1580,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            // LOGGED-IN PARTICIPANT VIEW (Shows only logged-in user's profile, logs, materials, and pre/post tests)
+            // LOGGED-IN PARTICIPANT VIEW
             <div className="space-y-6">
               {newlyRegistered && newlyRegistered.id === loggedInUser.id && (
                 <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-4 text-xs sm:text-sm text-emerald-950 flex flex-wrap items-center justify-between gap-3 print:hidden">
@@ -1937,7 +2001,7 @@ export default function App() {
 
               {participantTab === "tests" && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                  {/* Pre-Test Form (Participant can answer & check own pre-test) */}
+                  {/* Pre-Test Form */}
                   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -2017,7 +2081,7 @@ export default function App() {
                     )}
                   </section>
 
-                  {/* Post-Evaluation Form (Participant can answer & check own post-eval) */}
+                  {/* Post-Evaluation Form */}
                   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -2150,8 +2214,69 @@ export default function App() {
               )}
             </div>
           )
+        ) : !isOrganizerLoggedIn ? (
+          // ORGANIZER LOGIN GATE (Participants cannot view Organizer Desk without logging in)
+          <div className="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#071B3A] text-[#FACC15] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <div>
+                <h1 className="text-lg font-extrabold text-[#071B3A]">
+                  Organizer Desk Login
+                </h1>
+                <p className="text-xs text-slate-600">
+                  Para sa authorized organizers lamang. Dili makasulod dinhi ang
+                  participants.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleOrganizerLogin} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Organizer Username *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={orgUsernameInput}
+                  onChange={(e) => setOrgUsernameInput(e.target.value)}
+                  placeholder="organizer"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Organizer Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={orgPasswordInput}
+                  onChange={(e) => setOrgPasswordInput(e.target.value)}
+                  placeholder="Enter organizer password"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              {orgLoginError && (
+                <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 font-semibold">
+                  {orgLoginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-3 rounded-xl transition cursor-pointer"
+              >
+                Login as Organizer
+              </button>
+            </form>
+          </div>
         ) : (
-          // ORGANIZER DESK VIEW
+          // AUTHENTICATED ORGANIZER DESK VIEW
           <div className="space-y-6">
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 print:hidden">
               <div>
@@ -2254,6 +2379,16 @@ export default function App() {
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Reset
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOrganizerLogout}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition cursor-pointer"
+                  title="Lock Organizer Desk"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Lock Org
                 </button>
               </div>
             </section>
@@ -2879,7 +3014,6 @@ export default function App() {
                   )}
                 </section>
 
-                {/* Organizer Resource Materials Publisher */}
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                   <h2 className="text-lg font-extrabold text-[#071B3A]">
                     Publish Organizer Resource Material
