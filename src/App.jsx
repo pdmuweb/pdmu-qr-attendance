@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { Html5QrcodeScanner } from "html5-qrcode";
 import {
   ShieldCheck,
   UserCheck,
@@ -65,9 +66,6 @@ function getLoggedCount(logs) {
 }
 
 export default function App() {
-  // Top-level view: "participant" | "organizer"
-  // Participant can switch to Organizer Mode; Organizer can switch to Participant View.
-  // Inside Participant View, there are ZERO organizer controls.
   const [viewMode, setViewMode] = useState("participant");
 
   // Organizer States
@@ -89,7 +87,7 @@ export default function App() {
   });
   const [slotSavedNotice, setSlotSavedNotice] = useState(false);
 
-  // Organizer Certificate Designer States (with custom background upload)
+  // Organizer Certificate Designer States
   const [selectedCertParticipantId, setSelectedCertParticipantId] = useState(
     INITIAL_ROSTER[0].id
   );
@@ -105,7 +103,7 @@ export default function App() {
   );
   const [nameTopPct, setNameTopPct] = useState(46);
 
-  // Participant States (Registration, Attendance Status Check, Profile)
+  // Participant States
   const [participantTab, setParticipantTab] = useState("status"); // "status" | "register" | "profile"
   const [lookupQuery, setLookupQuery] = useState("");
   const [checkedParticipantId, setCheckedParticipantId] = useState(
@@ -124,7 +122,6 @@ export default function App() {
   const currentSlotObj =
     TIME_SLOTS.find((s) => s.id === activeSlot) || TIME_SLOTS[0];
 
-  // Organizer: Scan / Record QR or Participant ID at venue
   const handleOrganizerScan = (rawValue) => {
     const query = (rawValue ?? scanInput).trim().toLowerCase();
     if (!query) {
@@ -168,7 +165,47 @@ export default function App() {
     setScanInput("");
   };
 
-  // Organizer: Toggle slot log manually in roster
+  // Live Camera QR Scanner when Organizer QR Scanner tab is active
+  useEffect(() => {
+    if (viewMode !== "organizer" || orgTab !== "scanner") {
+      return;
+    }
+
+    const scanner = new Html5QrcodeScanner(
+      "pdmu-qr-reader",
+      {
+        fps: 10,
+        qrbox: { width: 220, height: 220 },
+        rememberLastUsedCamera: true,
+      },
+      false
+    );
+
+    let lastScanned = "";
+    let lastScanAt = 0;
+
+    scanner.render(
+      (decodedText) => {
+        const cleanText = decodedText.trim();
+        const now = Date.now();
+        // Prevent duplicate rapid triggers within 2 seconds for the same code
+        if (cleanText === lastScanned && now - lastScanAt < 2000) {
+          return;
+        }
+        lastScanned = cleanText;
+        lastScanAt = now;
+        handleOrganizerScan(cleanText);
+      },
+      () => {
+        // Ignore continuous frame-scan misses while camera is streaming
+      }
+    );
+
+    return () => {
+      scanner.clear().catch(() => {});
+    };
+  }, [viewMode, orgTab, activeSlot, roster]);
+
   const handleToggleSlot = (participantId, slotId) => {
     setRoster((prev) =>
       prev.map((p) =>
@@ -179,7 +216,6 @@ export default function App() {
     );
   };
 
-  // Organizer: Export CSV
   const handleExportCsv = () => {
     const headers = [
       "Participant ID",
@@ -226,7 +262,6 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // Organizer: Upload custom certificate template image
   const handleCertImageUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -238,7 +273,6 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  // Participant: Check own check-in / check-out logs & profile (read-only status)
   const handleParticipantLookup = (e) => {
     e.preventDefault();
     const q = lookupQuery.trim().toLowerCase();
@@ -262,7 +296,6 @@ export default function App() {
     setCheckedParticipantId(match.id);
   };
 
-  // Participant: Register new participant & generate QR Pass ID
   const handleParticipantRegister = (e) => {
     e.preventDefault();
     if (!regForm.name.trim() || !regForm.office.trim()) return;
@@ -275,7 +308,6 @@ export default function App() {
       province: regForm.province,
       office: regForm.office.trim(),
       designation: regForm.designation.trim() || "LGU / PDMU Participant",
-      // Newly registered participant starts with no venue scan logs until scanned by organizer
       logs: { "08:00": false, "12:00": false, "13:00": false, "17:00": false },
     };
 
@@ -335,7 +367,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mode Switcher */}
           <div className="bg-[#0D2752] p-1 rounded-xl border border-white/10 flex items-center gap-1">
             <button
               type="button"
@@ -368,9 +399,7 @@ export default function App() {
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {viewMode === "participant" ? (
-          /* ================= STRICT PARTICIPANT VIEW ================= */
           <div className="space-y-6">
-            {/* Simple Clear Participant Header & Navigation */}
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 print:hidden">
               <div>
                 <h1 className="text-xl font-extrabold text-[#071B3A]">
@@ -425,10 +454,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* TAB P1: CHECK-IN / CHECK-OUT LOGS */}
             {participantTab === "status" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                {/* Lookup Box */}
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                   <h2 className="text-base font-extrabold text-[#071B3A]">
                     Check My Attendance Logs
@@ -477,7 +504,6 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* Time Slots Log Status Cards */}
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
@@ -548,7 +574,6 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB P2: REGISTRATION & DIGITAL QR PASS */}
             {participantTab === "register" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                 <form
@@ -639,7 +664,6 @@ export default function App() {
                   </button>
                 </form>
 
-                {/* Participant QR Pass Card */}
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center text-center space-y-4">
                   <span className="text-[11px] font-black uppercase tracking-wider bg-[#071B3A] text-[#FACC15] px-3 py-1 rounded-full">
                     Venue QR Pass (Present to Organizer)
@@ -683,7 +707,6 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB P3: PROFILE DETAILS */}
             {participantTab === "profile" && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -767,7 +790,6 @@ export default function App() {
             )}
           </div>
         ) : (
-          /* ================= ORGANIZER CONTROL DESK ================= */
           <div className="space-y-6">
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 print:hidden">
               <div>
@@ -835,7 +857,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Active Scan Window Selector */}
             {(orgTab === "scanner" || orgTab === "roster") && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 print:hidden">
                 <p className="text-[11px] font-extrabold tracking-wider text-slate-500 uppercase mb-3">
@@ -870,15 +891,14 @@ export default function App() {
               </section>
             )}
 
-            {/* ORG TAB 1: QR SCANNER */}
             {orgTab === "scanner" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center">
-                  <div className="w-64 h-64 rounded-2xl bg-[#071B3A] text-[#FACC15] flex flex-col items-center justify-center shadow-md border-4 border-[#0F2C59] mb-6">
-                    <QrCode className="w-28 h-28 stroke-[1.75]" />
-                    <span className="mt-3 text-[11px] font-bold tracking-[0.2em] uppercase text-[#FACC15]/90">
-                      ALIGN QR CODE IN FRAME
-                    </span>
+                  <div className="w-full max-w-md mb-5">
+                    <div
+                      id="pdmu-qr-reader"
+                      className="w-full rounded-2xl overflow-hidden border border-slate-200"
+                    />
                   </div>
 
                   <form
@@ -924,7 +944,7 @@ export default function App() {
 
                   {!scanFeedback ? (
                     <div className="flex-1 flex items-center justify-center text-center text-sm text-slate-400 py-10">
-                      Ready to scan participant QR codes at the venue.
+                      Allow camera permission or enter an ID to log attendance.
                     </div>
                   ) : scanFeedback.type === "error" ? (
                     <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700 font-medium">
@@ -956,7 +976,6 @@ export default function App() {
               </div>
             )}
 
-            {/* ORG TAB 2: PROVINCIAL ROSTER */}
             {orgTab === "roster" && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1095,7 +1114,6 @@ export default function App() {
               </section>
             )}
 
-            {/* ORG TAB 3: TIME SLOTS & CERTIFICATE RULE */}
             {orgTab === "slots" && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1174,7 +1192,6 @@ export default function App() {
               </section>
             )}
 
-            {/* ORG TAB 4: CERTIFICATE DESIGNER (ORGANIZER ONLY + CUSTOM UPLOAD) */}
             {orgTab === "certificate" && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5 print:hidden">
@@ -1324,7 +1341,6 @@ export default function App() {
                   </button>
                 </section>
 
-                {/* Certificate Preview */}
                 {customCertBg ? (
                   <section className="lg:col-span-2 relative rounded-2xl overflow-hidden border border-slate-300 shadow-sm bg-white aspect-[1.414/1] flex items-center justify-center">
                     <img
