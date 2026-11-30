@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Html5Qrcode } from "html5-qrcode";
+import { QRCodeSVG } from "qrcode.react";
 import {
   ShieldCheck,
   UserCheck,
@@ -81,6 +82,7 @@ export default function App() {
   const [isCameraActive, setIsCameraActive] = useState(false);
 
   const html5QrCodeRef = useRef(null);
+  const scanHandlerRef = useRef(null);
 
   // Time Slots State
   const [slotSchedules, setSlotSchedules] = useState({
@@ -131,7 +133,7 @@ export default function App() {
     if (!query) {
       setScanFeedback({
         type: "error",
-        message: "Walang Participant ID o QR code na nabasa.",
+        message: "Walay Participant ID o QR code nga nabasa.",
       });
       return;
     }
@@ -144,7 +146,7 @@ export default function App() {
     if (!found) {
       setScanFeedback({
         type: "error",
-        message: `Hindi mahanap ang participant para sa "${rawValue ?? scanInput}".`,
+        message: `Walay nakita nga participant para sa "${rawValue ?? scanInput}".`,
       });
       return;
     }
@@ -169,25 +171,33 @@ export default function App() {
     setScanInput("");
   };
 
+  // Keep latest scan handler available without restarting camera stream
+  useEffect(() => {
+    scanHandlerRef.current = handleOrganizerScan;
+  });
+
   // Direct Live Camera Scanner Controller
   useEffect(() => {
     if (viewMode !== "organizer" || orgTab !== "scanner") {
-      if (html5QrCodeRef.current && isCameraActive) {
+      if (html5QrCodeRef.current && html5QrCodeRef.current.isScanning) {
         html5QrCodeRef.current
           .stop()
           .then(() => setIsCameraActive(false))
-          .catch(() => {});
+          .catch(() => setIsCameraActive(false));
+      } else {
+        setIsCameraActive(false);
       }
       return;
     }
 
     let lastScanned = "";
     let lastScanAt = 0;
+    let isMounted = true;
 
     const html5QrCode = new Html5Qrcode("pdmu-qr-reader-live");
     html5QrCodeRef.current = html5QrCode;
 
-    const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+    const config = { fps: 10, qrbox: { width: 240, height: 240 } };
 
     html5QrCode
       .start(
@@ -201,24 +211,31 @@ export default function App() {
           }
           lastScanned = cleanText;
           lastScanAt = now;
-          handleOrganizerScan(cleanText);
+          if (scanHandlerRef.current) {
+            scanHandlerRef.current(cleanText);
+          }
         },
         () => {}
       )
       .then(() => {
-        setIsCameraActive(true);
+        if (isMounted) {
+          setIsCameraActive(true);
+        }
       })
       .catch((err) => {
         console.error("Camera start error:", err);
-        setIsCameraActive(false);
+        if (isMounted) {
+          setIsCameraActive(false);
+        }
       });
 
     return () => {
+      isMounted = false;
       if (html5QrCode.isScanning) {
         html5QrCode.stop().catch(() => {});
       }
     };
-  }, [viewMode, orgTab, activeSlot, roster]);
+  }, [viewMode, orgTab]);
 
   const handleToggleSlot = (participantId, slotId) => {
     setRoster((prev) =>
@@ -291,7 +308,7 @@ export default function App() {
     e.preventDefault();
     const q = lookupQuery.trim().toLowerCase();
     if (!q) {
-      setLookupError("Ilagay ang iyong Participant ID o Pangalan.");
+      setLookupError("Ibutang ang imong Participant ID o Full Name.");
       return;
     }
 
@@ -301,7 +318,7 @@ export default function App() {
 
     if (!match) {
       setLookupError(
-        "Hindi mahanap ang ID o pangalan. Mag-register sa Registration tab."
+        "Wala makit-i ang ID o pangalan. Puwede ka mag-register sa Registration tab."
       );
       return;
     }
@@ -420,7 +437,9 @@ export default function App() {
                   Participant Portal
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  Tingnan ang iyong attendance logs, mag-register, at kunin ang iyong QR Pass.
+                  Mag-register, tan-awa ang imong check-in / check-out logs, ug
+                  i-check ang imong profile. (QR scan sa venue ra ang mo-log sa
+                  attendance.)
                 </p>
               </div>
 
@@ -473,7 +492,8 @@ export default function App() {
                     Check My Attendance Logs
                   </h2>
                   <p className="text-xs text-slate-600">
-                    Ilagay ang iyong Participant ID o Pangalan para ma-verify ang iyong mga naitalang check-in/out.
+                    I-enter ang imong Participant ID o Full Name aron makita kung
+                    na-scan na sa organizer ang imong check-in ug check-out.
                   </p>
                   <form onSubmit={handleParticipantLookup} className="space-y-3">
                     <input
@@ -496,6 +516,23 @@ export default function App() {
                       {lookupError}
                     </div>
                   )}
+
+                  <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1">
+                    <p className="font-bold text-slate-700">
+                      Paalala para sa Certificate:
+                    </p>
+                    <p>
+                      • Ang attendance ma-record ra pinaagi sa QR scan sa
+                      organizer didto sa seminar venue.
+                    </p>
+                    <p>
+                      • Kinahanglan og at least{" "}
+                      <span className="font-bold text-slate-800">
+                        {minSlotsRequired} ka time slots
+                      </span>{" "}
+                      nga naka-log aron mahatagan og certificate.
+                    </p>
+                  </div>
                 </section>
 
                 <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
@@ -578,6 +615,10 @@ export default function App() {
                     <h2 className="text-lg font-extrabold text-[#071B3A]">
                       Participant Registration
                     </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Punan ang imong detalye aron makakuha og Participant ID ug
+                      QR Pass para i-scan sa organizer sa venue.
+                    </p>
                   </div>
 
                   <div>
@@ -659,9 +700,22 @@ export default function App() {
                     Venue QR Pass (Present to Organizer)
                   </span>
 
-                  <div className="w-48 h-48 rounded-2xl bg-[#071B3A] text-[#FACC15] flex flex-col items-center justify-center p-4 shadow">
-                    <QrCode className="w-24 h-24 stroke-[1.75]" />
-                    <span className="mt-2 text-xs font-black tracking-wider">
+                  {newlyRegistered && (
+                    <div className="w-full rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-900 font-bold">
+                      Registered na! Ipakita kini nga QR Pass sa organizer sa
+                      venue:
+                    </div>
+                  )}
+
+                  <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
+                    <QRCodeSVG
+                      value={participantProfile.id}
+                      size={144}
+                      bgColor="#FFFFFF"
+                      fgColor="#071B3A"
+                      level="H"
+                    />
+                    <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
                       {participantProfile.id}
                     </span>
                   </div>
@@ -694,9 +748,22 @@ export default function App() {
             {participantTab === "profile" && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                  <h2 className="text-lg font-extrabold text-[#071B3A]">
-                    Participant Profile Details
-                  </h2>
+                  <div>
+                    <h2 className="text-lg font-extrabold text-[#071B3A]">
+                      Participant Profile Details
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Read-only summary sa imong profile ug attendance logs.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setParticipantTab("status")}
+                    className="text-xs font-bold bg-[#071B3A] text-white px-3.5 py-2 rounded-xl cursor-pointer"
+                  >
+                    Switch / Search Another ID
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
@@ -726,7 +793,7 @@ export default function App() {
                   </div>
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
                     <div className="text-xs text-slate-500 font-semibold">
-                      LGU / Office
+                      LGU / Municipality / Office
                     </div>
                     <div className="font-bold text-slate-900 mt-1">
                       {participantProfile.office}
@@ -734,10 +801,26 @@ export default function App() {
                   </div>
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
                     <div className="text-xs text-slate-500 font-semibold">
-                      Designation
+                      Designation / Position
                     </div>
                     <div className="font-bold text-slate-900 mt-1">
                       {participantProfile.designation}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                    <div className="text-xs text-slate-500 font-semibold">
+                      Certificate Qualification
+                    </div>
+                    <div
+                      className={`font-extrabold mt-1 ${
+                        participantEligible
+                          ? "text-emerald-700"
+                          : "text-amber-700"
+                      }`}
+                    >
+                      {participantEligible
+                        ? `Eligible (${participantLoggedCount}/4 logged)`
+                        : `Needs ${minSlotsRequired} slots (${participantLoggedCount}/4 logged)`}
                     </div>
                   </div>
                 </div>
@@ -752,7 +835,8 @@ export default function App() {
                   Organizer Control Desk
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Direct Live Scan Mode: Itapat lang ang QR code sa camera para awtomatikong ma-log.
+                  Direct Live Scan Mode: Itapat lang ang QR code sa camera para
+                  awtomatikong ma-log.
                 </p>
               </div>
 
@@ -853,16 +937,20 @@ export default function App() {
                     {!isCameraActive && (
                       <div className="absolute inset-0 bg-[#071B3A]/90 text-white flex flex-col items-center justify-center p-4 text-center">
                         <Camera className="w-12 h-12 text-[#FACC15] mb-2 animate-bounce" />
-                        <p className="text-sm font-bold">Inihahanda ang Camera Scanner...</p>
+                        <p className="text-sm font-bold">
+                          Gi-andam ang Camera Scanner...
+                        </p>
                         <p className="text-xs text-slate-300 mt-1">
-                          Siguraduhing pinayagan (Allowed) ang Camera Permissions sa iyong browser.
+                          Siguroa nga naka-Allow ang Camera Permissions sa
+                          imong browser.
                         </p>
                       </div>
                     )}
                   </div>
 
                   <div className="w-full max-w-xl text-center text-xs text-slate-500 mb-3">
-                    Awtomatikong magre-record ang attendance pagkatapat ng QR code. Walang kailangang i-click o i-type.
+                    Awtomatikong mo-record ang attendance pagkatapat sa QR code.
+                    Dili na kinahanglan i-type ang pangalan.
                   </div>
 
                   <div className="w-full max-w-xl pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2">
@@ -886,7 +974,7 @@ export default function App() {
 
                   {!scanFeedback ? (
                     <div className="flex-1 flex items-center justify-center text-center text-sm text-slate-400 py-10">
-                      Nakahanda nang mag-scan mula sa camera.
+                      Nakahanda na mag-scan gikan sa camera.
                     </div>
                   ) : scanFeedback.type === "error" ? (
                     <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700 font-medium">
@@ -925,6 +1013,12 @@ export default function App() {
                     <h2 className="text-lg font-extrabold text-[#071B3A]">
                       Caraga Provincial Attendance Roster
                     </h2>
+                    <p className="text-xs text-slate-600">
+                      Minimum required slots for certificate:{" "}
+                      <span className="font-bold text-slate-800">
+                        {minSlotsRequired}/4
+                      </span>
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -938,10 +1032,22 @@ export default function App() {
                         className="pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300"
                       />
                     </div>
+                    <select
+                      value={provinceFilter}
+                      onChange={(e) => setProvinceFilter(e.target.value)}
+                      className="px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white"
+                    >
+                      <option value="All">All Provinces</option>
+                      {PROVINCES.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {prov}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       onClick={handleExportCsv}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 text-white cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       Export CSV
@@ -961,11 +1067,13 @@ export default function App() {
                           </th>
                         ))}
                         <th className="py-3 px-3 text-center">Logs</th>
+                        <th className="py-3 px-3 text-right">Certificate</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredRoster.map((person) => {
                         const count = getLoggedCount(person.logs);
+                        const eligible = count >= minSlotsRequired;
                         return (
                           <tr key={person.id} className="hover:bg-slate-50/70">
                             <td className="py-3 px-3">
@@ -973,7 +1081,7 @@ export default function App() {
                                 {person.name}
                               </div>
                               <div className="text-xs text-slate-500">
-                                {person.id}
+                                {person.id} • {person.designation}
                               </div>
                             </td>
                             <td className="py-3 px-3">
@@ -987,14 +1095,19 @@ export default function App() {
                             {TIME_SLOTS.map((s) => {
                               const checked = !!person.logs[s.id];
                               return (
-                                <td key={s.id} className="py-3 px-3 text-center">
+                                <td
+                                  key={s.id}
+                                  className="py-3 px-3 text-center"
+                                >
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleSlot(person.id, s.id)}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                                    onClick={() =>
+                                      handleToggleSlot(person.id, s.id)
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                                       checked
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-slate-100 text-slate-400"
+                                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                        : "bg-slate-100 text-slate-400 border border-slate-200"
                                     }`}
                                   >
                                     {checked ? "Logged" : "—"}
@@ -1004,6 +1117,22 @@ export default function App() {
                             })}
                             <td className="py-3 px-3 text-center text-xs font-extrabold text-slate-700">
                               {count}/4
+                            </td>
+                            <td className="py-3 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCertParticipantId(person.id);
+                                  setOrgTab("certificate");
+                                }}
+                                className={`text-xs font-bold px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                                  eligible
+                                    ? "text-[#071B3A] bg-[#FACC15] hover:bg-amber-300"
+                                    : "text-slate-600 bg-slate-100 hover:bg-slate-200"
+                                }`}
+                              >
+                                {eligible ? "Issue Cert" : "Review Cert"}
+                              </button>
                             </td>
                           </tr>
                         );
@@ -1016,14 +1145,50 @@ export default function App() {
 
             {orgTab === "slots" && (
               <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
-                <h2 className="text-lg font-extrabold text-[#071B3A]">
-                  Daily Time Windows
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-[#071B3A]">
+                      Daily Check-In / Check-Out Windows &amp; Cert Rule
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      I-set ang oras sa matag time slot ug ang minimum nga
+                      logs aron maka-qualify sa certificate.
+                    </p>
+                  </div>
+                  {slotSavedNotice && (
+                    <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-lg">
+                      Settings Saved
+                    </span>
+                  )}
+                </div>
+
+                <div className="max-w-sm rounded-xl border border-slate-200 p-4 bg-slate-50 space-y-2">
+                  <label className="block text-xs font-extrabold text-[#071B3A]">
+                    Minimum Logged Slots for Certificate
+                  </label>
+                  <select
+                    value={minSlotsRequired}
+                    onChange={(e) => {
+                      setMinSlotsRequired(Number(e.target.value));
+                      setSlotSavedNotice(false);
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
+                  >
+                    <option value={1}>At least 1 of 4 slots logged</option>
+                    <option value={2}>At least 2 of 4 slots logged</option>
+                    <option value={3}>At least 3 of 4 slots logged</option>
+                    <option value={4}>All 4 of 4 slots logged</option>
+                  </select>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {TIME_SLOTS.map((slot) => (
-                    <div key={slot.id} className="rounded-xl border border-slate-200 p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-extrabold text-[#071B3A] bg-[#FACC15] px-2 py-0.5 rounded">
+                    <div
+                      key={slot.id}
+                      className="rounded-xl border border-slate-200 p-4 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-[#071B3A] bg-[#FACC15] px-2.5 py-0.5 rounded">
                           {slot.code}
                         </span>
                         <span className="text-sm font-bold text-slate-800">
@@ -1033,17 +1198,26 @@ export default function App() {
                       <input
                         type="text"
                         value={slotSchedules[slot.id]}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setSlotSchedules((prev) => ({
                             ...prev,
                             [slot.id]: e.target.value,
-                          }))
-                        }
+                          }));
+                          setSlotSavedNotice(false);
+                        }}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                       />
                     </div>
                   ))}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSlotSavedNotice(true)}
+                  className="bg-[#071B3A] hover:bg-[#0E2C5C] text-white text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+                >
+                  Save Schedule &amp; Rule
+                </button>
               </section>
             )}
 
@@ -1051,19 +1225,35 @@ export default function App() {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5 print:hidden">
                   <h2 className="text-base font-extrabold text-[#071B3A]">
-                    Certificate Designer
+                    Certificate Designer (Organizer)
                   </h2>
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Upload Custom Design Template
+                      Upload Custom Certificate Design (PNG / JPG)
                     </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleCertImageUpload}
-                      className="text-xs w-full"
-                    />
+                    <label className="flex items-center justify-center gap-2 w-full rounded-xl border-2 border-dashed border-slate-300 hover:border-[#071B3A] px-3 py-2.5 text-xs font-bold text-slate-700 cursor-pointer bg-slate-50">
+                      <Upload className="w-4 h-4 text-[#071B3A]" />
+                      {customCertName ? customCertName : "Choose Template Image"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCertImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {customCertBg && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomCertBg(null);
+                          setCustomCertName("");
+                        }}
+                        className="mt-1.5 text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Remove Custom Image (Use Default Layout)
+                      </button>
+                    )}
                   </div>
 
                   <div>
@@ -1072,7 +1262,9 @@ export default function App() {
                     </label>
                     <select
                       value={selectedCertParticipantId}
-                      onChange={(e) => setSelectedCertParticipantId(e.target.value)}
+                      onChange={(e) =>
+                        setSelectedCertParticipantId(e.target.value)
+                      }
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
                     >
                       {roster.map((p) => (
@@ -1083,36 +1275,187 @@ export default function App() {
                     </select>
                   </div>
 
+                  <div
+                    className={`rounded-xl p-2.5 text-xs font-bold ${
+                      activeCertEligible
+                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        : "bg-amber-50 text-amber-900 border border-amber-300"
+                    }`}
+                  >
+                    Attendance Logs: {activeCertCount}/4 slots —{" "}
+                    {activeCertEligible
+                      ? "Qualified for Certificate"
+                      : `Kulangan pa og log (min ${minSlotsRequired} slots)`}
+                  </div>
+
+                  {customCertBg && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Recipient Name Vertical Position ({nameTopPct}%)
+                      </label>
+                      <input
+                        type="range"
+                        min="25"
+                        max="75"
+                        value={nameTopPct}
+                        onChange={(e) => setNameTopPct(Number(e.target.value))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {!customCertBg && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Event / Activity Title
+                        </label>
+                        <input
+                          type="text"
+                          value={eventTitle}
+                          onChange={(e) => setEventTitle(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Date Issued
+                        </label>
+                        <input
+                          type="text"
+                          value={eventDate}
+                          onChange={(e) => setEventDate(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Signatory Name
+                        </label>
+                        <input
+                          type="text"
+                          value={signatoryName}
+                          onChange={(e) => setSignatoryName(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Signatory Title
+                        </label>
+                        <input
+                          type="text"
+                          value={signatoryRole}
+                          onChange={(e) => setSignatoryRole(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <button
                     type="button"
                     disabled={!activeCertEligible}
                     onClick={() => window.print()}
-                    className={`w-full text-sm font-bold py-2.5 rounded-xl transition ${
+                    className={`w-full flex items-center justify-center gap-2 text-sm font-bold py-2.5 rounded-xl transition ${
                       activeCertEligible
-                        ? "bg-[#071B3A] text-white"
+                        ? "bg-[#071B3A] hover:bg-[#0E2C5C] text-white cursor-pointer"
                         : "bg-slate-200 text-slate-400 cursor-not-allowed"
                     }`}
                   >
-                    Print / Save Certificate
+                    <Printer className="w-4 h-4 text-[#FACC15]" />
+                    {activeCertEligible
+                      ? "Print / Save Certificate"
+                      : "Cannot Print (Incomplete Logs)"}
                   </button>
                 </section>
 
-                <section className="lg:col-span-2 bg-white rounded-2xl border-8 border-[#071B3A] p-8 text-center space-y-4">
-                  <h2 className="text-2xl font-extrabold text-[#071B3A]">
-                    CERTIFICATE OF PARTICIPATION
-                  </h2>
-                  <div className="text-2xl font-black text-[#071B3A]">
-                    {activeCertPerson.name}
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    {activeCertPerson.designation} • {activeCertPerson.office}
-                  </p>
-                </section>
+                {customCertBg ? (
+                  <section className="lg:col-span-2 relative rounded-2xl overflow-hidden border border-slate-300 shadow-sm bg-white aspect-[1.414/1] flex items-center justify-center">
+                    <img
+                      src={customCertBg}
+                      alt="Custom Certificate Template"
+                      className="w-full h-full object-cover select-none"
+                    />
+                    <div
+                      style={{ top: `${nameTopPct}%` }}
+                      className="absolute inset-x-6 -translate-y-1/2 text-center"
+                    >
+                      <div className="text-2xl sm:text-4xl font-black text-[#071B3A] drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]">
+                        {activeCertPerson.name}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-slate-800 mt-1 drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]">
+                        {activeCertPerson.designation} •{" "}
+                        {activeCertPerson.office} ({activeCertPerson.province})
+                      </div>
+                    </div>
+                  </section>
+                ) : (
+                  <section className="lg:col-span-2 bg-white rounded-2xl border-8 border-[#071B3A] shadow-sm p-8 sm:p-10 text-center space-y-4">
+                    <div className="inline-block bg-[#FACC15] text-[#071B3A] text-xs font-black px-3 py-1 rounded uppercase tracking-widest">
+                      DILG Region XIII (Caraga) • PDMU
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-[#071B3A] tracking-tight">
+                      CERTIFICATE OF PARTICIPATION
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500">
+                      This certificate is proudly awarded to
+                    </p>
+                    <div className="py-2 border-b-2 border-amber-400 max-w-lg mx-auto">
+                      <div className="text-2xl sm:text-3xl font-black text-[#071B3A]">
+                        {activeCertPerson.name}
+                      </div>
+                      <div className="text-xs text-slate-600 mt-1">
+                        {activeCertPerson.designation} •{" "}
+                        {activeCertPerson.office} (
+                        {activeCertPerson.province})
+                      </div>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
+                      For actively participating in the{" "}
+                      <span className="font-bold text-slate-900">
+                        {eventTitle}
+                      </span>{" "}
+                      held on{" "}
+                      <span className="font-semibold text-slate-900">
+                        {eventDate}
+                      </span>
+                      .
+                    </p>
+                    <div className="pt-8 flex flex-col items-center">
+                      <div className="border-t border-slate-400 pt-2 px-8">
+                        <div className="text-sm font-extrabold text-[#071B3A]">
+                          {signatoryName}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {signatoryRole}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-4">
+                        Participant ID: {activeCertPerson.id} • Logged Slots:{" "}
+                        {activeCertCount}/4
+                      </div>
+                    </div>
+                  </section>
+                )}
               </div>
             )}
           </div>
         )}
       </main>
+
+      {/* Footer */}
+      <footer className="bg-[#071B3A] text-slate-300 text-xs py-3.5 px-4 sm:px-6 border-t border-white/10 print:hidden">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <span>
+            © 2026 Department of the Interior and Local Government — Caraga
+            Region (PDMU)
+          </span>
+          <span className="text-[#FACC15] font-semibold">
+            DILG PDMU CARAGA Event Attendance Portal
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }
