@@ -38,9 +38,9 @@ import {
 const SHEET_API_URL =
   "https://script.google.com/macros/s/AKfycbyNLaONTXoXjvSJdT0pOpR9p2XPuu72sjujxDS4xadyLhv4txSmDyPmF74RjlL0lOIU/exec";
 
-// Organizer Login Credentials
-const ORGANIZER_USERNAME = "organizer";
-const ORGANIZER_PASSWORD = "PDMU-ORG-2026";
+// Default Organizer Credentials
+const DEFAULT_ORGANIZER_USERNAME = "organizer";
+const DEFAULT_ORGANIZER_PASSWORD = "PDMU-ORG-2026";
 
 // Logo path sa public/ folder (i-save ang LOGO ICON.png sa public/LOGO ICON.png)
 const LOGO_ICON_SRC = `${import.meta.env.BASE_URL || "/"}LOGO ICON.png`;
@@ -51,10 +51,13 @@ const STORAGE_KEYS = {
   MIN_SLOTS: "pdmu_caraga_min_slots_v1",
   RESOURCES: "pdmu_caraga_resources_v1",
   PRE_TEST_QUESTIONS: "pdmu_caraga_pre_test_questions_v1",
+  POST_TEST_QUESTIONS: "pdmu_caraga_post_test_questions_v1",
   POST_EVAL_QUESTIONS: "pdmu_caraga_post_eval_questions_v1",
   PRE_TEST: "pdmu_caraga_pre_test_v1",
+  POST_TEST: "pdmu_caraga_post_test_v1",
   POST_EVAL: "pdmu_caraga_post_eval_v1",
   SMS_LOGS: "pdmu_caraga_sms_logs_v1",
+  ORG_PASSWORD: "pdmu_caraga_org_password_v1",
   SESSION_USER_ID: "pdmu_caraga_session_user_id_v1",
   SESSION_ORG_AUTH: "pdmu_caraga_session_org_auth_v1",
 };
@@ -132,7 +135,7 @@ const INITIAL_RESOURCES = [
 
 const INITIAL_PRE_TEST_QUESTIONS = [
   {
-    id: "q1",
+    id: "pre-1",
     question: "Unsa ang pangunahing katuyuan sa project monitoring sa PDMU?",
     optionA: "Masiguro ang timely ug compliant nga implementasyon sa proyekto",
     optionB: "Ilisan ang procurement rules sa LGU",
@@ -140,19 +143,30 @@ const INITIAL_PRE_TEST_QUESTIONS = [
     correct: "A",
   },
   {
-    id: "q2",
+    id: "pre-2",
     question: "Unsa ang gikinahanglan aron ma-verify ang physical progress sa site?",
     optionA: "Verbal update lamang sa telepono",
     optionB: "Means of Verification (MOVs), geotagged photos, ug actual validation",
     optionC: "Paghulat sa sunod tuig nga report",
     correct: "B",
   },
+];
+
+const INITIAL_POST_TEST_QUESTIONS = [
   {
-    id: "q3",
-    question: "Nganong importante ang tukmang attendance logs sa matag session?",
-    optionA: "Para sa documentation ug certificate eligibility tracking",
-    optionB: "Wala kini kalabotan sa kalihokan",
-    optionC: "Para lang sa snacks",
+    id: "post-t1",
+    question: "Human sa session, unsa ang sakto nga lakang kung may discrepancy sa MOV?",
+    optionA: "I-report ug i-document para sa corrective action sa LGU/PDMU",
+    optionB: "I-ignore na lang ang discrepancy",
+    optionC: "I-delete ang daan nga progress log",
+    correct: "A",
+  },
+  {
+    id: "post-t2",
+    question: "Kanus-a ma-consider nga qualified ang participant sa certificate?",
+    optionA: "Kung naabot ang minimum required attendance slots",
+    optionB: "Bisan walay attendance log",
+    optionC: "Sa pag-register pa lang daan",
     correct: "A",
   },
 ];
@@ -260,6 +274,17 @@ function loadSavedMinSlots() {
   }
 }
 
+function loadSavedOrgPassword() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.ORG_PASSWORD);
+    return saved && String(saved).trim()
+      ? String(saved).trim()
+      : DEFAULT_ORGANIZER_PASSWORD;
+  } catch {
+    return DEFAULT_ORGANIZER_PASSWORD;
+  }
+}
+
 function loadJsonStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -295,7 +320,10 @@ export default function App() {
   const [viewMode, setViewMode] = useState("participant");
   const [logoLoadError, setLogoLoadError] = useState(false);
 
-  // Organizer Authentication State
+  // Organizer Password & Authentication State
+  const [organizerPassword, setOrganizerPassword] = useState(
+    loadSavedOrgPassword
+  );
   const [isOrganizerLoggedIn, setIsOrganizerLoggedIn] = useState(() => {
     try {
       return localStorage.getItem(STORAGE_KEYS.SESSION_ORG_AUTH) === "true";
@@ -306,6 +334,15 @@ export default function App() {
   const [orgUsernameInput, setOrgUsernameInput] = useState("");
   const [orgPasswordInput, setOrgPasswordInput] = useState("");
   const [orgLoginError, setOrgLoginError] = useState("");
+  const [orgForgotNotice, setOrgForgotNotice] = useState("");
+
+  // Change Organizer Password State
+  const [orgChangePassForm, setOrgChangePassForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [orgChangePassNotice, setOrgChangePassNotice] = useState(null);
 
   // Organizer States
   const [orgTab, setOrgTab] = useState("scanner");
@@ -325,11 +362,17 @@ export default function App() {
   // Participant Account & QR Modal in Organizer Roster
   const [inspectedParticipantId, setInspectedParticipantId] = useState(null);
 
-  // Dynamic Pre-Test & Post-Evaluation Questions State
+  // Dynamic Pre-Test, Post-Test & Post-Evaluation Questions State
   const [preTestQuestions, setPreTestQuestions] = useState(() =>
     loadJsonStorage(
       STORAGE_KEYS.PRE_TEST_QUESTIONS,
       INITIAL_PRE_TEST_QUESTIONS
+    )
+  );
+  const [postTestQuestions, setPostTestQuestions] = useState(() =>
+    loadJsonStorage(
+      STORAGE_KEYS.POST_TEST_QUESTIONS,
+      INITIAL_POST_TEST_QUESTIONS
     )
   );
   const [postEvalQuestions, setPostEvalQuestions] = useState(() =>
@@ -350,6 +393,17 @@ export default function App() {
   });
   const [preBuilderNotice, setPreBuilderNotice] = useState("");
 
+  // Organizer Post-Test Quiz Builder / Editor State
+  const [editingPostTestId, setEditingPostTestId] = useState(null);
+  const [postTestBuilderForm, setPostTestBuilderForm] = useState({
+    question: "",
+    optionA: "",
+    optionB: "",
+    optionC: "",
+    correct: "A",
+  });
+  const [postTestBuilderNotice, setPostTestBuilderNotice] = useState("");
+
   // Organizer Post-Eval Builder / Editor State
   const [editingPostId, setEditingPostId] = useState(null);
   const [postBuilderForm, setPostBuilderForm] = useState({
@@ -364,6 +418,9 @@ export default function App() {
   );
   const [preTestSubmissions, setPreTestSubmissions] = useState(() =>
     loadJsonStorage(STORAGE_KEYS.PRE_TEST, {})
+  );
+  const [postTestSubmissions, setPostTestSubmissions] = useState(() =>
+    loadJsonStorage(STORAGE_KEYS.POST_TEST, {})
   );
   const [postEvalSubmissions, setPostEvalSubmissions] = useState(() =>
     loadJsonStorage(STORAGE_KEYS.POST_EVAL, {})
@@ -383,7 +440,16 @@ export default function App() {
   const [loginIdInput, setLoginIdInput] = useState("");
   const [loginPasswordInput, setLoginPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [resetIdNotice, setResetIdNotice] = useState(null);
   const [authScreenMode, setAuthScreenMode] = useState("login");
+
+  // Participant Change Password State
+  const [userChangePassForm, setUserChangePassForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [userChangePassNotice, setUserChangePassNotice] = useState(null);
 
   // Resource Upload Form State
   const [resForm, setResForm] = useState({
@@ -393,12 +459,23 @@ export default function App() {
   });
   const [resNotice, setResNotice] = useState("");
 
-  // Participant Pre-Test & Post-Evaluation Draft State
+  // Participant Pre-Test, Post-Test & Post-Evaluation Draft State
   const [preAnswersDraft, setPreAnswersDraft] = useState({});
   const [preNotice, setPreNotice] = useState("");
 
+  const [postTestAnswersDraft, setPostTestAnswersDraft] = useState({});
+  const [postTestNotice, setPostTestNotice] = useState("");
+
   const [postAnswersDraft, setPostAnswersDraft] = useState({});
   const [postNotice, setPostNotice] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.ORG_PASSWORD, organizerPassword);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [organizerPassword]);
 
   // Sync participant drafts when questions change
   useEffect(() => {
@@ -411,6 +488,17 @@ export default function App() {
       return next;
     });
   }, [preTestQuestions]);
+
+  useEffect(() => {
+    setPostTestAnswersDraft((prev) => {
+      const next = {};
+      postTestQuestions.forEach((q, idx) => {
+        next[q.id] = prev[q.id] || q.correct || "A";
+        if (!next[q.id] && idx === 0) next[q.id] = "A";
+      });
+      return next;
+    });
+  }, [postTestQuestions]);
 
   useEffect(() => {
     setPostAnswersDraft((prev) => {
@@ -484,6 +572,17 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(
+        STORAGE_KEYS.POST_TEST_QUESTIONS,
+        JSON.stringify(postTestQuestions)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [postTestQuestions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
         STORAGE_KEYS.POST_EVAL_QUESTIONS,
         JSON.stringify(postEvalQuestions)
       );
@@ -510,6 +609,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [preTestSubmissions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.POST_TEST,
+        JSON.stringify(postTestSubmissions)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [postTestSubmissions]);
 
   useEffect(() => {
     try {
@@ -632,8 +742,8 @@ export default function App() {
               return {
                 ...rItem,
                 password:
-                  rItem.password ||
                   existing?.password ||
+                  rItem.password ||
                   generatePasswordForId(rItem.id),
                 phone: rItem.phone || existing?.phone || "",
                 email: rItem.email || existing?.email || "",
@@ -691,8 +801,8 @@ export default function App() {
               return {
                 ...rItem,
                 password:
-                  rItem.password ||
                   existing?.password ||
+                  rItem.password ||
                   generatePasswordForId(rItem.id),
                 phone: rItem.phone || existing?.phone || "",
                 email: rItem.email || existing?.email || "",
@@ -962,23 +1072,73 @@ export default function App() {
     const userTrim = orgUsernameInput.trim().toLowerCase();
     const passTrim = orgPasswordInput.trim();
     if (
-      userTrim === ORGANIZER_USERNAME.toLowerCase() &&
-      passTrim === ORGANIZER_PASSWORD
+      userTrim === DEFAULT_ORGANIZER_USERNAME.toLowerCase() &&
+      passTrim === organizerPassword
     ) {
       setOrgLoginError("");
+      setOrgForgotNotice("");
       setIsOrganizerLoggedIn(true);
       setOrgUsernameInput("");
       setOrgPasswordInput("");
       fetchRosterFromSheet(false, true);
     } else {
       setOrgLoginError(
-        "Sayop ang Organizer Username o Password. Restricted kini sa authorized organizers lamang."
+        'Sayop ang Organizer Username o Password. Gamita ang username nga "organizer" (kumpleto ang r).'
       );
     }
   };
 
+  const handleResetOrganizerPassword = () => {
+    setOrganizerPassword(DEFAULT_ORGANIZER_PASSWORD);
+    setOrgLoginError("");
+    setOrgForgotNotice(
+      `Na-reset na ang Organizer Password balik sa default: ${DEFAULT_ORGANIZER_PASSWORD} (Username: ${DEFAULT_ORGANIZER_USERNAME}).`
+    );
+  };
+
+  const handleChangeOrganizerPassword = (e) => {
+    e.preventDefault();
+    const curr = orgChangePassForm.currentPassword.trim();
+    const nextPass = orgChangePassForm.newPassword.trim();
+    const confirm = orgChangePassForm.confirmPassword.trim();
+
+    if (curr !== organizerPassword) {
+      setOrgChangePassNotice({
+        type: "error",
+        text: "Sayop ang Current Organizer Password.",
+      });
+      return;
+    }
+    if (nextPass.length < 4) {
+      setOrgChangePassNotice({
+        type: "error",
+        text: "Ang bag-ong password kinahanglan dili mo-ubos sa 4 ka characters.",
+      });
+      return;
+    }
+    if (nextPass !== confirm) {
+      setOrgChangePassNotice({
+        type: "error",
+        text: "Wala mag-match ang New Password ug Confirm Password.",
+      });
+      return;
+    }
+
+    setOrganizerPassword(nextPass);
+    setOrgChangePassForm({
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    });
+    setOrgChangePassNotice({
+      type: "success",
+      text: "Na-change na ang imong Organizer Password!",
+    });
+  };
+
   const handleOrganizerLogout = () => {
     setIsOrganizerLoggedIn(false);
+    setOrgChangePassNotice(null);
     setViewMode("participant");
   };
 
@@ -1000,20 +1160,26 @@ export default function App() {
     localStorage.removeItem(STORAGE_KEYS.MIN_SLOTS);
     localStorage.removeItem(STORAGE_KEYS.RESOURCES);
     localStorage.removeItem(STORAGE_KEYS.PRE_TEST_QUESTIONS);
+    localStorage.removeItem(STORAGE_KEYS.POST_TEST_QUESTIONS);
     localStorage.removeItem(STORAGE_KEYS.POST_EVAL_QUESTIONS);
     localStorage.removeItem(STORAGE_KEYS.PRE_TEST);
+    localStorage.removeItem(STORAGE_KEYS.POST_TEST);
     localStorage.removeItem(STORAGE_KEYS.POST_EVAL);
     localStorage.removeItem(STORAGE_KEYS.SMS_LOGS);
+    localStorage.removeItem(STORAGE_KEYS.ORG_PASSWORD);
     localStorage.removeItem(STORAGE_KEYS.SESSION_USER_ID);
     commitRosterImmediate(INITIAL_ROSTER);
     setSlotSchedules(INITIAL_SLOT_SCHEDULES);
     setMinSlotsRequired(2);
     setResources(INITIAL_RESOURCES);
     setPreTestQuestions(INITIAL_PRE_TEST_QUESTIONS);
+    setPostTestQuestions(INITIAL_POST_TEST_QUESTIONS);
     setPostEvalQuestions(INITIAL_POST_EVAL_QUESTIONS);
     setPreTestSubmissions({});
+    setPostTestSubmissions({});
     setPostEvalSubmissions({});
     setSmsLogs([]);
+    setOrganizerPassword(DEFAULT_ORGANIZER_PASSWORD);
     setLoggedInUserId("");
     setInspectedParticipantId(null);
     setSelectedCertParticipantId(INITIAL_ROSTER[0].id);
@@ -1085,6 +1251,44 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
+  const handleForgotParticipantPassword = () => {
+    const idTrim = loginIdInput.trim().toLowerCase();
+    if (!idTrim) {
+      setResetIdNotice({
+        type: "error",
+        text: "Ibutang una ang imong Account ID (e.g., DILG-PAR-1001) sa ibabaw aron ma-reset ang password.",
+      });
+      return;
+    }
+
+    const found = rosterRef.current.find(
+      (p) =>
+        p.id.toLowerCase() === idTrim ||
+        (p.email && p.email.toLowerCase() === idTrim)
+    );
+
+    if (!found) {
+      setResetIdNotice({
+        type: "error",
+        text: "Wala makit-i ang maong Account ID sa roster.",
+      });
+      return;
+    }
+
+    const defaultPass = generatePasswordForId(found.id);
+    lastLocalUpdateAtRef.current = Date.now();
+    const nextRoster = rosterRef.current.map((p) =>
+      p.id === found.id ? { ...p, password: defaultPass } : p
+    );
+    commitRosterImmediate(nextRoster);
+    setLoginPasswordInput(defaultPass);
+    setLoginError("");
+    setResetIdNotice({
+      type: "success",
+      text: `Na-reset ang password sa ${found.id} ngadto sa ${defaultPass}. Gi-fill na kini sa Password box.`,
+    });
+  };
+
   const handleParticipantLogin = (e) => {
     e.preventDefault();
     const idTrim = loginIdInput.trim().toLowerCase();
@@ -1109,6 +1313,7 @@ export default function App() {
     }
 
     setLoginError("");
+    setResetIdNotice(null);
     setLoggedInUserId(match.id);
     setParticipantTab("profile");
     setLoginIdInput("");
@@ -1116,9 +1321,56 @@ export default function App() {
     fetchRosterFromSheet(false, true);
   };
 
+  const handleChangeParticipantPassword = (e) => {
+    e.preventDefault();
+    if (!loggedInUser) return;
+
+    const curr = userChangePassForm.currentPassword.trim();
+    const nextPass = userChangePassForm.newPassword.trim();
+    const confirm = userChangePassForm.confirmPassword.trim();
+
+    if (curr !== String(loggedInUser.password || "").trim()) {
+      setUserChangePassNotice({
+        type: "error",
+        text: "Sayop ang imong Current Password.",
+      });
+      return;
+    }
+    if (nextPass.length < 4) {
+      setUserChangePassNotice({
+        type: "error",
+        text: "Ang bag-ong password kinahanglan dili mo-ubos sa 4 ka characters.",
+      });
+      return;
+    }
+    if (nextPass !== confirm) {
+      setUserChangePassNotice({
+        type: "error",
+        text: "Wala mag-match ang New Password ug Confirm Password.",
+      });
+      return;
+    }
+
+    lastLocalUpdateAtRef.current = Date.now();
+    const nextRoster = rosterRef.current.map((p) =>
+      p.id === loggedInUser.id ? { ...p, password: nextPass } : p
+    );
+    commitRosterImmediate(nextRoster);
+    setUserChangePassForm({
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    });
+    setUserChangePassNotice({
+      type: "success",
+      text: "Na-change na ang imong Account Password!",
+    });
+  };
+
   const handleParticipantLogout = () => {
     setLoggedInUserId("");
     setParticipantTab("profile");
+    setUserChangePassNotice(null);
     setAuthScreenMode("login");
   };
 
@@ -1243,6 +1495,84 @@ export default function App() {
     setPreBuilderNotice("Natangtang na ang Pre-Test question.");
   };
 
+  // Organizer Post-Test Quiz Builder Handlers
+  const handleSavePostTestQuestion = (e) => {
+    e.preventDefault();
+    if (
+      !postTestBuilderForm.question.trim() ||
+      !postTestBuilderForm.optionA.trim() ||
+      !postTestBuilderForm.optionB.trim() ||
+      !postTestBuilderForm.optionC.trim()
+    ) {
+      return;
+    }
+
+    if (editingPostTestId) {
+      setPostTestQuestions((prev) =>
+        prev.map((q) =>
+          q.id === editingPostTestId
+            ? {
+                ...q,
+                question: postTestBuilderForm.question.trim(),
+                optionA: postTestBuilderForm.optionA.trim(),
+                optionB: postTestBuilderForm.optionB.trim(),
+                optionC: postTestBuilderForm.optionC.trim(),
+                correct: postTestBuilderForm.correct,
+              }
+            : q
+        )
+      );
+      setPostTestBuilderNotice("Na-update na ang Post-Test question.");
+    } else {
+      const newQ = {
+        id: `post-t-${Date.now()}`,
+        question: postTestBuilderForm.question.trim(),
+        optionA: postTestBuilderForm.optionA.trim(),
+        optionB: postTestBuilderForm.optionB.trim(),
+        optionC: postTestBuilderForm.optionC.trim(),
+        correct: postTestBuilderForm.correct,
+      };
+      setPostTestQuestions((prev) => [...prev, newQ]);
+      setPostTestBuilderNotice("Nadugang na ang bag-ong Post-Test question.");
+    }
+
+    setEditingPostTestId(null);
+    setPostTestBuilderForm({
+      question: "",
+      optionA: "",
+      optionB: "",
+      optionC: "",
+      correct: "A",
+    });
+  };
+
+  const handleEditPostTestQuestion = (q) => {
+    setEditingPostTestId(q.id);
+    setPostTestBuilderForm({
+      question: q.question,
+      optionA: q.optionA,
+      optionB: q.optionB,
+      optionC: q.optionC,
+      correct: q.correct || "A",
+    });
+    setPostTestBuilderNotice("");
+  };
+
+  const handleDeletePostTestQuestion = (id) => {
+    setPostTestQuestions((prev) => prev.filter((q) => q.id !== id));
+    if (editingPostTestId === id) {
+      setEditingPostTestId(null);
+      setPostTestBuilderForm({
+        question: "",
+        optionA: "",
+        optionB: "",
+        optionC: "",
+        correct: "A",
+      });
+    }
+    setPostTestBuilderNotice("Natangtang na ang Post-Test question.");
+  };
+
   // Organizer Post-Evaluation Builder Handlers
   const handleSavePostQuestion = (e) => {
     e.preventDefault();
@@ -1260,7 +1590,7 @@ export default function App() {
             : q
         )
       );
-      setPostBuilderNotice("Na-update na ang Post-Evaluation question.");
+      setPostBuilderNotice("Na-update na ang Post-Evaluation item.");
     } else {
       const newQ = {
         id: `post-${Date.now()}`,
@@ -1269,7 +1599,7 @@ export default function App() {
         defaultValue: postBuilderForm.type === "rating" ? "5" : "",
       };
       setPostEvalQuestions((prev) => [...prev, newQ]);
-      setPostBuilderNotice("Nadugang na ang bag-ong Post-Evaluation question.");
+      setPostBuilderNotice("Nadugang na ang bag-ong Post-Evaluation item.");
     }
 
     setEditingPostId(null);
@@ -1291,7 +1621,7 @@ export default function App() {
       setEditingPostId(null);
       setPostBuilderForm({ label: "", type: "rating" });
     }
-    setPostBuilderNotice("Natangtang na ang Post-Evaluation question.");
+    setPostBuilderNotice("Natangtang na ang Post-Evaluation item.");
   };
 
   const handleAddParticipantResource = (e) => {
@@ -1361,6 +1691,35 @@ export default function App() {
       `Na-submit na ang imong Pre-Test! Score: ${score}/${preTestQuestions.length}.`
     );
     postToSheet({ action: "submit_pre_test", preTest: record });
+  };
+
+  const handleSubmitPostTest = (e) => {
+    e.preventDefault();
+    if (!loggedInUser) return;
+
+    let score = 0;
+    postTestQuestions.forEach((q) => {
+      if (postTestAnswersDraft[q.id] === q.correct) score += 1;
+    });
+
+    const record = {
+      participantId: loggedInUser.id,
+      participantName: loggedInUser.name,
+      province: loggedInUser.province,
+      answers: { ...postTestAnswersDraft },
+      score,
+      total: postTestQuestions.length,
+      submittedAt: new Date().toLocaleString(),
+    };
+
+    setPostTestSubmissions((prev) => ({
+      ...prev,
+      [loggedInUser.id]: record,
+    }));
+    setPostTestNotice(
+      `Na-submit na ang imong Post-Test! Score: ${score}/${postTestQuestions.length}.`
+    );
+    postToSheet({ action: "submit_post_test", postTest: record });
   };
 
   const handleSubmitPostEval = (e) => {
@@ -1475,11 +1834,13 @@ export default function App() {
     : 0;
   const participantEligible = participantLoggedCount >= minSlotsRequired;
   const myPreTest = loggedInUser ? preTestSubmissions[loggedInUser.id] : null;
+  const myPostTest = loggedInUser ? postTestSubmissions[loggedInUser.id] : null;
   const myPostEval = loggedInUser
     ? postEvalSubmissions[loggedInUser.id]
     : null;
 
   const preTestList = Object.values(preTestSubmissions);
+  const postTestList = Object.values(postTestSubmissions);
   const postEvalList = Object.values(postEvalSubmissions);
 
   return (
@@ -1645,9 +2006,18 @@ export default function App() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Password *
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-bold text-slate-700">
+                          Password *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleForgotParticipantPassword}
+                          className="text-[11px] font-bold text-[#071B3A] hover:underline cursor-pointer"
+                        >
+                          Forgot / Reset Password
+                        </button>
+                      </div>
                       <input
                         type="password"
                         required
@@ -1657,6 +2027,18 @@ export default function App() {
                         className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                       />
                     </div>
+
+                    {resetIdNotice && (
+                      <div
+                        className={`rounded-xl border p-3 text-xs font-semibold ${
+                          resetIdNotice.type === "error"
+                            ? "bg-red-50 border-red-200 text-red-700"
+                            : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        }`}
+                      >
+                        {resetIdNotice.text}
+                      </div>
+                    )}
 
                     {loginError && (
                       <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 font-semibold">
@@ -1908,7 +2290,7 @@ export default function App() {
                     }`}
                   >
                     <ClipboardList className="w-4 h-4 text-amber-500" />
-                    Pre-Test &amp; Post-Eval
+                    Pre/Post-Test &amp; Eval
                   </button>
 
                   <button
@@ -1923,107 +2305,202 @@ export default function App() {
               </section>
 
               {participantTab === "profile" && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                  <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
-                    <div className="border-b border-slate-100 pb-4">
-                      <h2 className="text-lg font-extrabold text-[#071B3A]">
-                        My Profile &amp; Account Credentials
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Ang imong kaugalingong profile ug login credentials para
-                        sa attendance app.
-                      </p>
-                    </div>
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                    <section className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+                      <div className="border-b border-slate-100 pb-4">
+                        <h2 className="text-lg font-extrabold text-[#071B3A]">
+                          My Profile &amp; Account Credentials
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          Ang imong kaugalingong profile ug login credentials
+                          para sa attendance app.
+                        </p>
+                      </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Account ID / Username
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Account ID / Username
+                          </div>
+                          <div className="font-extrabold text-[#071B3A] mt-1">
+                            {loggedInUser.id}
+                          </div>
                         </div>
-                        <div className="font-extrabold text-[#071B3A] mt-1">
-                          {loggedInUser.id}
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Account Password
+                          </div>
+                          <div className="font-extrabold text-[#071B3A] mt-1">
+                            {loggedInUser.password}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Full Name
+                          </div>
+                          <div className="font-extrabold text-slate-900 mt-1">
+                            {loggedInUser.name}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Phone Number
+                          </div>
+                          <div className="font-bold text-slate-900 mt-1">
+                            {loggedInUser.phone || "Not provided"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Province / Office
+                          </div>
+                          <div className="font-bold text-slate-900 mt-1">
+                            {loggedInUser.province} • {loggedInUser.office}
+                          </div>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
+                          <div className="text-xs text-slate-500 font-semibold">
+                            Designation &amp; Certificate Status
+                          </div>
+                          <div className="font-bold text-slate-900 mt-1">
+                            {loggedInUser.designation} •{" "}
+                            <span
+                              className={
+                                participantEligible
+                                  ? "text-emerald-700"
+                                  : "text-amber-700"
+                              }
+                            >
+                              {participantEligible
+                                ? `Qualified (${participantLoggedCount}/4)`
+                                : `Needs ${minSlotsRequired} (${participantLoggedCount}/4)`}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Account Password
-                        </div>
-                        <div className="font-extrabold text-[#071B3A] mt-1">
-                          {loggedInUser.password}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Full Name
-                        </div>
-                        <div className="font-extrabold text-slate-900 mt-1">
-                          {loggedInUser.name}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Phone Number
-                        </div>
-                        <div className="font-bold text-slate-900 mt-1">
-                          {loggedInUser.phone || "Not provided"}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Province / Office
-                        </div>
-                        <div className="font-bold text-slate-900 mt-1">
-                          {loggedInUser.province} • {loggedInUser.office}
-                        </div>
-                      </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                        <div className="text-xs text-slate-500 font-semibold">
-                          Designation &amp; Certificate Status
-                        </div>
-                        <div className="font-bold text-slate-900 mt-1">
-                          {loggedInUser.designation} •{" "}
-                          <span
-                            className={
-                              participantEligible
-                                ? "text-emerald-700"
-                                : "text-amber-700"
-                            }
-                          >
-                            {participantEligible
-                              ? `Qualified (${participantLoggedCount}/4)`
-                              : `Needs ${minSlotsRequired} (${participantLoggedCount}/4)`}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
+                    </section>
 
-                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center text-center space-y-4">
-                    <span className="text-[11px] font-black uppercase tracking-wider bg-[#071B3A] text-[#FACC15] px-3 py-1 rounded-full">
-                      My Venue QR Pass
-                    </span>
-
-                    <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
-                      <QRCodeSVG
-                        value={loggedInUser.id}
-                        size={148}
-                        bgColor="#FFFFFF"
-                        fgColor="#071B3A"
-                        level="M"
-                      />
-                      <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
-                        {loggedInUser.id}
+                    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col items-center text-center space-y-4">
+                      <span className="text-[11px] font-black uppercase tracking-wider bg-[#071B3A] text-[#FACC15] px-3 py-1 rounded-full">
+                        My Venue QR Pass
                       </span>
+
+                      <div className="p-4 rounded-2xl bg-white border-4 border-[#071B3A] flex flex-col items-center justify-center shadow">
+                        <QRCodeSVG
+                          value={loggedInUser.id}
+                          size={148}
+                          bgColor="#FFFFFF"
+                          fgColor="#071B3A"
+                          level="M"
+                        />
+                        <span className="mt-2.5 text-xs font-black tracking-wider text-[#071B3A]">
+                          {loggedInUser.id}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer print:hidden"
+                      >
+                        <Printer className="w-4 h-4" />
+                        Print My QR Pass
+                      </button>
+                    </section>
+                  </div>
+
+                  {/* Participant Change Password Card */}
+                  <section className="max-w-xl bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5 print:hidden">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-[#071B3A]" />
+                      <h3 className="text-base font-extrabold text-[#071B3A]">
+                        Change My Password
+                      </h3>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer print:hidden"
+                    <form
+                      onSubmit={handleChangeParticipantPassword}
+                      className="space-y-3"
                     >
-                      <Printer className="w-4 h-4" />
-                      Print My QR Pass
-                    </button>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Current Password *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={userChangePassForm.currentPassword}
+                          onChange={(e) =>
+                            setUserChangePassForm({
+                              ...userChangePassForm,
+                              currentPassword: e.target.value,
+                            })
+                          }
+                          placeholder="Enter current password"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            New Password *
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={userChangePassForm.newPassword}
+                            onChange={(e) =>
+                              setUserChangePassForm({
+                                ...userChangePassForm,
+                                newPassword: e.target.value,
+                              })
+                            }
+                            placeholder="At least 4 characters"
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            Confirm New Password *
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={userChangePassForm.confirmPassword}
+                            onChange={(e) =>
+                              setUserChangePassForm({
+                                ...userChangePassForm,
+                                confirmPassword: e.target.value,
+                              })
+                            }
+                            placeholder="Repeat new password"
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      {userChangePassNotice && (
+                        <div
+                          className={`rounded-xl border p-2.5 text-xs font-bold ${
+                            userChangePassNotice.type === "error"
+                              ? "bg-red-50 border-red-200 text-red-700"
+                              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          }`}
+                        >
+                          {userChangePassNotice.text}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="bg-[#071B3A] hover:bg-[#0E2C5C] text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition cursor-pointer"
+                      >
+                        Update Password
+                      </button>
+                    </form>
                   </section>
                 </div>
               )}
@@ -2230,103 +2707,209 @@ export default function App() {
               )}
 
               {participantTab === "tests" && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                  {/* Pre-Test Form */}
-                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h2 className="text-lg font-extrabold text-[#071B3A]">
-                          Pre-Test Form
-                        </h2>
-                        <p className="text-xs text-slate-600">
-                          Tubaga sa dili pa magsugod ang activity ug i-check
-                          ang imong pre-test record dinhi.
-                        </p>
-                      </div>
-                      {myPreTest && (
-                        <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
-                          Score: {myPreTest.score}/{myPreTest.total}
-                        </span>
-                      )}
-                    </div>
-
-                    {preTestQuestions.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-4">
-                        Walay Pre-Test questions nga naka-set karon.
-                      </p>
-                    ) : (
-                      <form onSubmit={handleSubmitPreTest} className="space-y-4">
-                        {preTestQuestions.map((q, idx) => {
-                          const choices = [
-                            { letter: "A", text: q.optionA },
-                            { letter: "B", text: q.optionB },
-                            { letter: "C", text: q.optionC },
-                          ];
-                          return (
-                            <div
-                              key={q.id}
-                              className="rounded-xl border border-slate-200 p-3.5 space-y-2 bg-slate-50/50"
-                            >
-                              <p className="text-xs font-extrabold text-slate-900">
-                                {idx + 1}. {q.question}
-                              </p>
-                              <div className="space-y-1.5">
-                                {choices.map((opt) => (
-                                  <label
-                                    key={opt.letter}
-                                    className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
-                                  >
-                                    <input
-                                      type="radio"
-                                      name={q.id}
-                                      value={opt.letter}
-                                      checked={
-                                        preAnswersDraft[q.id] === opt.letter
-                                      }
-                                      onChange={() =>
-                                        setPreAnswersDraft((prev) => ({
-                                          ...prev,
-                                          [q.id]: opt.letter,
-                                        }))
-                                      }
-                                    />
-                                    <span>
-                                      {opt.letter}. {opt.text}
-                                    </span>
-                                  </label>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                        {preNotice && (
-                          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
-                            {preNotice}
-                          </div>
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                    {/* Pre-Test Form */}
+                    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-lg font-extrabold text-[#071B3A]">
+                            Pre-Test Form
+                          </h2>
+                          <p className="text-xs text-slate-600">
+                            Tubaga sa dili pa magsugod ang activity.
+                          </p>
+                        </div>
+                        {myPreTest && (
+                          <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                            Score: {myPreTest.score}/{myPreTest.total}
+                          </span>
                         )}
-
-                        <button
-                          type="submit"
-                          className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
-                        >
-                          {myPreTest ? "Update My Pre-Test" : "Submit Pre-Test"}
-                        </button>
-                      </form>
-                    )}
-
-                    {myPreTest && (
-                      <div className="pt-3 border-t border-slate-100 text-xs text-slate-600">
-                        Last Submitted: {myPreTest.submittedAt} • Score:{" "}
-                        <span className="font-bold text-slate-900">
-                          {myPreTest.score}/{myPreTest.total}
-                        </span>
                       </div>
-                    )}
-                  </section>
+
+                      {preTestQuestions.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-4">
+                          Walay Pre-Test questions nga naka-set karon.
+                        </p>
+                      ) : (
+                        <form
+                          onSubmit={handleSubmitPreTest}
+                          className="space-y-4"
+                        >
+                          {preTestQuestions.map((q, idx) => {
+                            const choices = [
+                              { letter: "A", text: q.optionA },
+                              { letter: "B", text: q.optionB },
+                              { letter: "C", text: q.optionC },
+                            ];
+                            return (
+                              <div
+                                key={q.id}
+                                className="rounded-xl border border-slate-200 p-3.5 space-y-2 bg-slate-50/50"
+                              >
+                                <p className="text-xs font-extrabold text-slate-900">
+                                  {idx + 1}. {q.question}
+                                </p>
+                                <div className="space-y-1.5">
+                                  {choices.map((opt) => (
+                                    <label
+                                      key={opt.letter}
+                                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                    >
+                                      <input
+                                        type="radio"
+                                        name={q.id}
+                                        value={opt.letter}
+                                        checked={
+                                          preAnswersDraft[q.id] === opt.letter
+                                        }
+                                        onChange={() =>
+                                          setPreAnswersDraft((prev) => ({
+                                            ...prev,
+                                            [q.id]: opt.letter,
+                                          }))
+                                        }
+                                      />
+                                      <span>
+                                        {opt.letter}. {opt.text}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {preNotice && (
+                            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                              {preNotice}
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                          >
+                            {myPreTest
+                              ? "Update My Pre-Test"
+                              : "Submit Pre-Test"}
+                          </button>
+                        </form>
+                      )}
+
+                      {myPreTest && (
+                        <div className="pt-3 border-t border-slate-100 text-xs text-slate-600">
+                          Last Submitted: {myPreTest.submittedAt} • Score:{" "}
+                          <span className="font-bold text-slate-900">
+                            {myPreTest.score}/{myPreTest.total}
+                          </span>
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Post-Test Form */}
+                    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-lg font-extrabold text-[#071B3A]">
+                            Post-Test Form
+                          </h2>
+                          <p className="text-xs text-slate-600">
+                            Tubaga human sa session aron ma-check ang imong
+                            post-test score.
+                          </p>
+                        </div>
+                        {myPostTest && (
+                          <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg">
+                            Score: {myPostTest.score}/{myPostTest.total}
+                          </span>
+                        )}
+                      </div>
+
+                      {postTestQuestions.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-4">
+                          Walay Post-Test questions nga naka-set karon.
+                        </p>
+                      ) : (
+                        <form
+                          onSubmit={handleSubmitPostTest}
+                          className="space-y-4"
+                        >
+                          {postTestQuestions.map((q, idx) => {
+                            const choices = [
+                              { letter: "A", text: q.optionA },
+                              { letter: "B", text: q.optionB },
+                              { letter: "C", text: q.optionC },
+                            ];
+                            return (
+                              <div
+                                key={q.id}
+                                className="rounded-xl border border-slate-200 p-3.5 space-y-2 bg-slate-50/50"
+                              >
+                                <p className="text-xs font-extrabold text-slate-900">
+                                  {idx + 1}. {q.question}
+                                </p>
+                                <div className="space-y-1.5">
+                                  {choices.map((opt) => (
+                                    <label
+                                      key={opt.letter}
+                                      className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                    >
+                                      <input
+                                        type="radio"
+                                        name={`post-${q.id}`}
+                                        value={opt.letter}
+                                        checked={
+                                          postTestAnswersDraft[q.id] ===
+                                          opt.letter
+                                        }
+                                        onChange={() =>
+                                          setPostTestAnswersDraft((prev) => ({
+                                            ...prev,
+                                            [q.id]: opt.letter,
+                                          }))
+                                        }
+                                      />
+                                      <span>
+                                        {opt.letter}. {opt.text}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {postTestNotice && (
+                            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800">
+                              {postTestNotice}
+                            </div>
+                          )}
+
+                          <button
+                            type="submit"
+                            className="w-full bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-sm py-2.5 rounded-xl transition cursor-pointer"
+                          >
+                            {myPostTest
+                              ? "Update My Post-Test"
+                              : "Submit Post-Test"}
+                          </button>
+                        </form>
+                      )}
+
+                      {myPostTest && (
+                        <div className="pt-3 border-t border-slate-100 text-xs text-slate-600">
+                          Last Submitted: {myPostTest.submittedAt} • Score:{" "}
+                          <span className="font-bold text-slate-900">
+                            {myPostTest.score}/{myPostTest.total}
+                          </span>
+                        </div>
+                      )}
+                    </section>
+                  </div>
 
                   {/* Post-Evaluation Form */}
-                  <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                  <section className="max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <h2 className="text-lg font-extrabold text-[#071B3A]">
@@ -2346,7 +2929,7 @@ export default function App() {
 
                     {postEvalQuestions.length === 0 ? (
                       <p className="text-xs text-slate-500 py-4">
-                        Walay Post-Evaluation questions nga naka-set karon.
+                        Walay Post-Evaluation items nga naka-set karon.
                       </p>
                     ) : (
                       <form onSubmit={handleSubmitPostEval} className="space-y-3.5">
@@ -2428,8 +3011,8 @@ export default function App() {
                   Organizer Desk Login
                 </h1>
                 <p className="text-xs text-slate-600">
-                  Para sa authorized organizers lamang. Dili makasulod dinhi ang
-                  participants.
+                  Para sa authorized organizers lamang. Username:{" "}
+                  <span className="font-bold text-slate-800">organizer</span>
                 </p>
               </div>
             </div>
@@ -2450,9 +3033,18 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Organizer Password *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Organizer Password *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleResetOrganizerPassword}
+                    className="text-[11px] font-bold text-[#071B3A] hover:underline cursor-pointer"
+                  >
+                    Reset to Default Password
+                  </button>
+                </div>
                 <input
                   type="password"
                   required
@@ -2462,6 +3054,12 @@ export default function App() {
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                 />
               </div>
+
+              {orgForgotNotice && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800 font-semibold">
+                  {orgForgotNotice}
+                </div>
+              )}
 
               {orgLoginError && (
                 <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 font-semibold">
@@ -2487,7 +3085,7 @@ export default function App() {
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600">
                   Direct Live Scan Mode, Roster &amp; QR Lookup, Time Slots,
-                  Reminders, Pre/Post Builder &amp; Results, ug Certificate
+                  Reminders, Pre/Post-Test &amp; Eval Builder, ug Certificate
                   Designer.
                 </p>
               </div>
@@ -2532,7 +3130,7 @@ export default function App() {
                   }`}
                 >
                   <Clock className="w-4 h-4 text-amber-500" />
-                  Time Slots
+                  Time Slots &amp; Security
                 </button>
 
                 <button
@@ -2559,7 +3157,7 @@ export default function App() {
                 >
                   <ClipboardList className="w-4 h-4 text-amber-500" />
                   Pre/Post Builder &amp; Results (
-                  {preTestList.length + postEvalList.length})
+                  {preTestList.length + postTestList.length + postEvalList.length})
                 </button>
 
                 <button
@@ -3004,81 +3602,176 @@ export default function App() {
             )}
 
             {orgTab === "slots" && (
-              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-extrabold text-[#071B3A]">
-                      Daily Check-In / Check-Out Windows &amp; Cert Rule
-                    </h2>
-                    <p className="text-xs text-slate-600">
-                      I-set ang oras sa matag time slot ug ang minimum nga
-                      logs aron maka-qualify sa certificate.
-                    </p>
+              <div className="space-y-6">
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-extrabold text-[#071B3A]">
+                        Daily Check-In / Check-Out Windows &amp; Cert Rule
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        I-set ang oras sa matag time slot ug ang minimum nga
+                        logs aron maka-qualify sa certificate.
+                      </p>
+                    </div>
+                    {slotSavedNotice && (
+                      <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-lg">
+                        Settings Saved
+                      </span>
+                    )}
                   </div>
-                  {slotSavedNotice && (
-                    <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-lg">
-                      Settings Saved
-                    </span>
-                  )}
-                </div>
 
-                <div className="max-w-sm rounded-xl border border-slate-200 p-4 bg-slate-50 space-y-2">
-                  <label className="block text-xs font-extrabold text-[#071B3A]">
-                    Minimum Logged Slots for Certificate
-                  </label>
-                  <select
-                    value={minSlotsRequired}
-                    onChange={(e) => {
-                      setMinSlotsRequired(Number(e.target.value));
-                      setSlotSavedNotice(false);
-                    }}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
-                  >
-                    <option value={1}>At least 1 of 4 slots logged</option>
-                    <option value={2}>At least 2 of 4 slots logged</option>
-                    <option value={3}>At least 3 of 4 slots logged</option>
-                    <option value={4}>All 4 of 4 slots logged</option>
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {TIME_SLOTS.map((slot) => (
-                    <div
-                      key={slot.id}
-                      className="rounded-xl border border-slate-200 p-4 space-y-2"
+                  <div className="max-w-sm rounded-xl border border-slate-200 p-4 bg-slate-50 space-y-2">
+                    <label className="block text-xs font-extrabold text-[#071B3A]">
+                      Minimum Logged Slots for Certificate
+                    </label>
+                    <select
+                      value={minSlotsRequired}
+                      onChange={(e) => {
+                        setMinSlotsRequired(Number(e.target.value));
+                        setSlotSavedNotice(false);
+                      }}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-[#071B3A] bg-[#FACC15] px-2.5 py-0.5 rounded">
-                          {slot.code}
-                        </span>
-                        <span className="text-sm font-bold text-slate-800">
-                          {slot.label}
-                        </span>
+                      <option value={1}>At least 1 of 4 slots logged</option>
+                      <option value={2}>At least 2 of 4 slots logged</option>
+                      <option value={3}>At least 3 of 4 slots logged</option>
+                      <option value={4}>All 4 of 4 slots logged</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {TIME_SLOTS.map((slot) => (
+                      <div
+                        key={slot.id}
+                        className="rounded-xl border border-slate-200 p-4 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-extrabold text-[#071B3A] bg-[#FACC15] px-2.5 py-0.5 rounded">
+                            {slot.code}
+                          </span>
+                          <span className="text-sm font-bold text-slate-800">
+                            {slot.label}
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          value={slotSchedules[slot.id]}
+                          onChange={(e) => {
+                            setSlotSchedules((prev) => ({
+                              ...prev,
+                              [slot.id]: e.target.value,
+                            }));
+                            setSlotSavedNotice(false);
+                          }}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
                       </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSlotSavedNotice(true)}
+                    className="bg-[#071B3A] hover:bg-[#0E2C5C] text-white text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+                  >
+                    Save Schedule &amp; Rule
+                  </button>
+                </section>
+
+                {/* Organizer Change Password Section */}
+                <section className="max-w-xl bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-[#071B3A]" />
+                    <h3 className="text-base font-extrabold text-[#071B3A]">
+                      Change Organizer Password
+                    </h3>
+                  </div>
+
+                  <form
+                    onSubmit={handleChangeOrganizerPassword}
+                    className="space-y-3"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Current Organizer Password *
+                      </label>
                       <input
-                        type="text"
-                        value={slotSchedules[slot.id]}
-                        onChange={(e) => {
-                          setSlotSchedules((prev) => ({
-                            ...prev,
-                            [slot.id]: e.target.value,
-                          }));
-                          setSlotSavedNotice(false);
-                        }}
+                        type="password"
+                        required
+                        value={orgChangePassForm.currentPassword}
+                        onChange={(e) =>
+                          setOrgChangePassForm({
+                            ...orgChangePassForm,
+                            currentPassword: e.target.value,
+                          })
+                        }
+                        placeholder="Enter current organizer password"
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                       />
                     </div>
-                  ))}
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSlotSavedNotice(true)}
-                  className="bg-[#071B3A] hover:bg-[#0E2C5C] text-white text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
-                >
-                  Save Schedule &amp; Rule
-                </button>
-              </section>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          New Password *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={orgChangePassForm.newPassword}
+                          onChange={(e) =>
+                            setOrgChangePassForm({
+                              ...orgChangePassForm,
+                              newPassword: e.target.value,
+                            })
+                          }
+                          placeholder="At least 4 characters"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Confirm New Password *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={orgChangePassForm.confirmPassword}
+                          onChange={(e) =>
+                            setOrgChangePassForm({
+                              ...orgChangePassForm,
+                              confirmPassword: e.target.value,
+                            })
+                          }
+                          placeholder="Repeat new password"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    {orgChangePassNotice && (
+                      <div
+                        className={`rounded-xl border p-2.5 text-xs font-bold ${
+                          orgChangePassNotice.type === "error"
+                            ? "bg-red-50 border-red-200 text-red-700"
+                            : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                        }`}
+                      >
+                        {orgChangePassNotice.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="bg-[#071B3A] hover:bg-[#0E2C5C] text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition cursor-pointer"
+                    >
+                      Update Organizer Password
+                    </button>
+                  </form>
+                </section>
+              </div>
             )}
 
             {orgTab === "sms" && (
@@ -3228,7 +3921,7 @@ export default function App() {
 
             {orgTab === "evaluations" && (
               <div className="space-y-6">
-                {/* Create / Edit Pre-Test & Post-Evaluation Builder */}
+                {/* Create / Edit Pre-Test & Post-Test Builders */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                   {/* Pre-Test Question Builder/Editor */}
                   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
@@ -3418,65 +4111,123 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Post-Evaluation Question Builder/Editor */}
+                  {/* Post-Test Quiz Question Builder/Editor */}
                   <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
                     <div>
                       <h2 className="text-base font-extrabold text-[#071B3A]">
-                        {editingPostId
-                          ? "Edit Post-Evaluation Item"
-                          : "Create / Add Post-Evaluation Item"}
+                        {editingPostTestId
+                          ? "Edit Post-Test Question"
+                          : "Create / Add Post-Test Question"}
                       </h2>
                       <p className="text-xs text-slate-600">
-                        Paghimo o i-edit ang mga evaluation items (Rating 1–5 o
-                        Text feedback) para sa participants.
+                        Paghimo o i-edit ang Post-Test questions (apil choices
+                        ug sakto nga answer) para sa participants.
                       </p>
                     </div>
 
                     <form
-                      onSubmit={handleSavePostQuestion}
+                      onSubmit={handleSavePostTestQuestion}
                       className="space-y-3"
                     >
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Evaluation Question / Criteria *
+                          Question *
                         </label>
                         <input
                           type="text"
                           required
-                          value={postBuilderForm.label}
+                          value={postTestBuilderForm.question}
                           onChange={(e) =>
-                            setPostBuilderForm({
-                              ...postBuilderForm,
-                              label: e.target.value,
+                            setPostTestBuilderForm({
+                              ...postTestBuilderForm,
+                              question: e.target.value,
                             })
                           }
-                          placeholder="e.g., Venue & Logistics Quality (1–5)"
+                          placeholder="Isulat ang Post-Test question..."
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                         />
                       </div>
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Input Type
+                          Option A *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={postTestBuilderForm.optionA}
+                          onChange={(e) =>
+                            setPostTestBuilderForm({
+                              ...postTestBuilderForm,
+                              optionA: e.target.value,
+                            })
+                          }
+                          placeholder="Choice A"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Option B *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={postTestBuilderForm.optionB}
+                          onChange={(e) =>
+                            setPostTestBuilderForm({
+                              ...postTestBuilderForm,
+                              optionB: e.target.value,
+                            })
+                          }
+                          placeholder="Choice B"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Option C *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={postTestBuilderForm.optionC}
+                          onChange={(e) =>
+                            setPostTestBuilderForm({
+                              ...postTestBuilderForm,
+                              optionC: e.target.value,
+                            })
+                          }
+                          placeholder="Choice C"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Correct Answer
                         </label>
                         <select
-                          value={postBuilderForm.type}
+                          value={postTestBuilderForm.correct}
                           onChange={(e) =>
-                            setPostBuilderForm({
-                              ...postBuilderForm,
-                              type: e.target.value,
+                            setPostTestBuilderForm({
+                              ...postTestBuilderForm,
+                              correct: e.target.value,
                             })
                           }
                           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
                         >
-                          <option value="rating">Rating Scale (1–5)</option>
-                          <option value="text">Text / Comments Box</option>
+                          <option value="A">Option A</option>
+                          <option value="B">Option B</option>
+                          <option value="C">Option C</option>
                         </select>
                       </div>
 
-                      {postBuilderNotice && (
+                      {postTestBuilderNotice && (
                         <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs font-bold text-emerald-800">
-                          {postBuilderNotice}
+                          {postTestBuilderNotice}
                         </div>
                       )}
 
@@ -3486,16 +4237,22 @@ export default function App() {
                           className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-xs sm:text-sm py-2.5 px-4 rounded-xl cursor-pointer"
                         >
                           <Plus className="w-4 h-4 text-[#FACC15]" />
-                          {editingPostId
-                            ? "Update Evaluation Item"
-                            : "Add Evaluation Item"}
+                          {editingPostTestId
+                            ? "Update Post-Test Question"
+                            : "Add Post-Test Question"}
                         </button>
-                        {editingPostId && (
+                        {editingPostTestId && (
                           <button
                             type="button"
                             onClick={() => {
-                              setEditingPostId(null);
-                              setPostBuilderForm({ label: "", type: "rating" });
+                              setEditingPostTestId(null);
+                              setPostTestBuilderForm({
+                                question: "",
+                                optionA: "",
+                                optionB: "",
+                                optionC: "",
+                                correct: "A",
+                              });
                             }}
                             className="px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
                           >
@@ -3506,33 +4263,36 @@ export default function App() {
                     </form>
 
                     <div className="pt-3 border-t border-slate-100 space-y-2 max-h-60 overflow-y-auto">
-                      {postEvalQuestions.map((q, idx) => (
+                      {postTestQuestions.map((q, idx) => (
                         <div
                           key={q.id}
-                          className="rounded-xl border border-slate-200 p-3 bg-slate-50/60 flex items-center justify-between gap-2"
+                          className="rounded-xl border border-slate-200 p-3 bg-slate-50/60 flex items-start justify-between gap-2"
                         >
                           <div className="text-xs">
-                            <span className="font-extrabold text-slate-900">
-                              {idx + 1}. {q.label}
-                            </span>{" "}
-                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-                              {q.type}
-                            </span>
+                            <div className="font-extrabold text-slate-900">
+                              {idx + 1}. {q.question}
+                            </div>
+                            <div className="text-slate-600 mt-0.5">
+                              A: {q.optionA} • B: {q.optionB} • C: {q.optionC}{" "}
+                              <span className="font-bold text-emerald-700">
+                                [Ans: {q.correct}]
+                              </span>
+                            </div>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => handleEditPostQuestion(q)}
+                              onClick={() => handleEditPostTestQuestion(q)}
                               className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
-                              title="Edit Item"
+                              title="Edit Question"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeletePostQuestion(q.id)}
+                              onClick={() => handleDeletePostTestQuestion(q.id)}
                               className="p-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 cursor-pointer"
-                              title="Delete Item"
+                              title="Delete Question"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -3542,6 +4302,127 @@ export default function App() {
                     </div>
                   </section>
                 </div>
+
+                {/* Post-Evaluation Item Builder/Editor */}
+                <section className="max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#071B3A]">
+                      {editingPostId
+                        ? "Edit Post-Evaluation Item"
+                        : "Create / Add Post-Evaluation Item"}
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Paghimo o i-edit ang mga evaluation items (Rating 1–5 o
+                      Text feedback) para sa participants.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleSavePostQuestion} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Evaluation Question / Criteria *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={postBuilderForm.label}
+                        onChange={(e) =>
+                          setPostBuilderForm({
+                            ...postBuilderForm,
+                            label: e.target.value,
+                          })
+                        }
+                        placeholder="e.g., Venue & Logistics Quality (1–5)"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Input Type
+                      </label>
+                      <select
+                        value={postBuilderForm.type}
+                        onChange={(e) =>
+                          setPostBuilderForm({
+                            ...postBuilderForm,
+                            type: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                      >
+                        <option value="rating">Rating Scale (1–5)</option>
+                        <option value="text">Text / Comments Box</option>
+                      </select>
+                    </div>
+
+                    {postBuilderNotice && (
+                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs font-bold text-emerald-800">
+                        {postBuilderNotice}
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[#071B3A] hover:bg-[#0E2C5C] text-white font-bold text-xs sm:text-sm py-2.5 px-4 rounded-xl cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4 text-[#FACC15]" />
+                        {editingPostId
+                          ? "Update Evaluation Item"
+                          : "Add Evaluation Item"}
+                      </button>
+                      {editingPostId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPostId(null);
+                            setPostBuilderForm({ label: "", type: "rating" });
+                          }}
+                          className="px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-2 max-h-60 overflow-y-auto">
+                    {postEvalQuestions.map((q, idx) => (
+                      <div
+                        key={q.id}
+                        className="rounded-xl border border-slate-200 p-3 bg-slate-50/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="text-xs">
+                          <span className="font-extrabold text-slate-900">
+                            {idx + 1}. {q.label}
+                          </span>{" "}
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                            {q.type}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEditPostQuestion(q)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                            title="Edit Item"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePostQuestion(q.id)}
+                            className="p-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 cursor-pointer"
+                            title="Delete Item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
 
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
                   <h2 className="text-lg font-extrabold text-[#071B3A]">
@@ -3566,6 +4447,50 @@ export default function App() {
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {preTestList.map((item) => (
+                            <tr key={item.participantId}>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">
+                                {item.participantName} ({item.participantId})
+                              </td>
+                              <td className="py-2.5 px-3 text-xs text-slate-600">
+                                {item.province}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-extrabold text-emerald-700">
+                                {item.score}/{item.total}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-xs text-slate-500">
+                                {item.submittedAt}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+                  <h2 className="text-lg font-extrabold text-[#071B3A]">
+                    Post-Test Results ({postTestList.length} Submissions)
+                  </h2>
+                  {postTestList.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Wala pay participant nga naka-submit sa Post-Test.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-600 bg-slate-50">
+                            <th className="py-2.5 px-3">Participant</th>
+                            <th className="py-2.5 px-3">Province</th>
+                            <th className="py-2.5 px-3 text-center">Score</th>
+                            <th className="py-2.5 px-3 text-right">
+                              Submitted At
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {postTestList.map((item) => (
                             <tr key={item.participantId}>
                               <td className="py-2.5 px-3 font-bold text-slate-900">
                                 {item.participantName} ({item.participantId})
